@@ -1,0 +1,38 @@
+# Game data: never commit. Players supply their own legally owned ROM.
+/rom/*
+!/rom/README.md
+*.bin
+*.gen
+*.smd
+*.sram
+*.srm
+
+# Reference disassembly: cloned locally by each developer, contains game data.
+/disasm/
+
+# Build output
+/build/
+/build-*/
+/out/
+*.exe
+*.dll
+*.o
+*.obj
+*.pdb
+
+# Editor / OS
+.vscode/
+.idea/
+.vs/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Local notes
+claudecodeprompt.txt
+
+# Test screenshots
+*.bmp
+
+# The player's PC settings (F1 menu)
+/settings.cfg

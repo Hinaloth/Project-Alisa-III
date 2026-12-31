@@ -1,0 +1,20 @@
+Project Alisa III @VERSION@
+=======================
+
+This copy was compiled on your computer from your own Phantasy Star III ROM.
+THE PROGRAM CONTAINS YOUR ROM: NEVER SHARE IT. To give the game to a friend,
+give them the installer; they need their own ROM.
+
+Controls: arrow keys to move, A / S / D (or Z / X / C) for the A / B / C
+buttons, Enter for Start, F1 for the options menu, Esc to quit. Controllers
+work too.
+
+Files in this folder that are yours, and that updating or uninstalling
+leaves alone:
+  alisa3.srm     your saved games (files 1 and 2 also work in emulators)
+  settings.cfg   your F1 menu settings
+
+To update, run a newer installer and choose this same folder.
+
+Not made or approved by Sega. SDL 3 is included under its own licence: see
+the "licences" folder.
