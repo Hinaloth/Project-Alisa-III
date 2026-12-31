@@ -157,7 +157,5 @@ the port. It is not part of this repository and is not needed to build or play.
       sound, all three generations and their weddings, Wren's forms,
       shuttles, the space scenes, the Dark Force, the four endings and the
       staff roll, and the intro after the title screen.
-- [ ] Milestone 5: playing it through. Much of the second and third
-      generations has only been tested by forcing scenes, not by playing
-      up to them; anything not ported or misbehaving is reported once on
-      the console.
+- [x] Milestone 5: played all the way through, from the start to the
+      credits, by a human player in a natural playthrough.
