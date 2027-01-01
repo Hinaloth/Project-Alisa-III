@@ -160,6 +160,13 @@ the port. It is not part of this repository and is not needed to build or play.
 - [x] Milestone 5: played all the way through, from the start to the
       credits, by a human player in a natural playthrough.
 
+## Credits
+
+- **Hinaloth**: Project Alisa III, the port
+- **lory90 and contributors**: the
+  [ps3disasm](https://github.com/brecert/ps3disasm) disassembly the port was
+  written from (not included here)
+
 ## Copyright
 
 - **Phantasy Star III: Generations of Doom** is © 1990, 1991 SEGA. The game,
@@ -167,7 +174,7 @@ the port. It is not part of this repository and is not needed to build or play.
   Star*, *Mega Drive* and *Genesis* are SEGA's trademarks. Project Alisa III is
   an unofficial fan project, not made, approved or supported by SEGA.
 
-The maker of this port claims no copyright in it. The licence in `LICENSE`
+No copyright is claimed in the port itself. The licence in `LICENSE`
 (GNU General Public License v3.0) does not cover anything that belongs to SEGA.
 
 The installers also carry these, each under its own licence, copied into the
@@ -177,5 +184,3 @@ The installers also carry these, each under its own licence, copied into the
 - **Zig**, the compiler: © Zig contributors (MIT licence)
 - **MinGW-w64**, Windows only: © 2009-2013 the mingw-w64 project (Zope Public
   License 2.1 and others)
-
-The reference disassembly, by lory90 and contributors, is not included here.
