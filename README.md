@@ -166,9 +166,9 @@ the port. It is not part of this repository and is not needed to build or play.
   its story, characters, art, music and text belong to SEGA, and *Phantasy
   Star*, *Mega Drive* and *Genesis* are SEGA's trademarks. Project Alisa III is
   an unofficial fan project, not made, approved or supported by SEGA.
-- **Project Alisa III**, the port's own code and installers, is © 2026-2027
-  Hinaloth, released under the GNU General Public License v3.0 (see
-  `LICENSE`). That licence does not cover anything that belongs to SEGA.
+
+The maker of this port claims no copyright in it. The licence in `LICENSE`
+(GNU General Public License v3.0) does not cover anything that belongs to SEGA.
 
 The installers also carry these, each under its own licence, copied into the
 `licences` folder of an installed game:
