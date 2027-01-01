@@ -9,6 +9,8 @@
  * and leave.
  */
 #include "game.h"
+#include "rando.h"
+#include "ui/f1menu.h"
 #include "rom_addresses.h"
 
 #define SPRMAP_RYAN            0x01E00Au
@@ -113,6 +115,10 @@ void Obj_RebelCaveRyan(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
+        if (Rando_NotHere(GEN_NIAL)) {
+            ram_w16(obj, 0);
+            return;
+        }
         ram_w8(obj + TALK_ID, 3);
         place(obj, SPRMAP_RYAN, 8, 0x4000, 0xFF, 0x330, 0x258, 0x029556);
         return;
@@ -153,6 +159,10 @@ void Obj_RebelCaveLune(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
+        if (Rando_NotHere(GEN_NIAL)) {
+            ram_w16(obj, 0);
+            return;
+        }
         place(obj, SPRMAP_LUNE, 0x10, 0x4000, 2, 0x330, 0x240, 0x0295E4);
         return;
     case 0x04:   /* not there yet */
@@ -181,6 +191,10 @@ void Obj_DahliaDungnLune(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
+        if (Rando_NotHere(GEN_NIAL) || Rando_EraWed(2)) {   /* beaten, and married since */
+            ram_w16(obj, 0);
+            return;
+        }
         place(obj, SPRMAP_LUNE, 0x10, 0x4000, 2, 0x110, 0x1E0, 0x02982C);
         return;
     case 0x04:
@@ -199,6 +213,7 @@ void Obj_DahliaDungnLune(uint32_t obj)
     case 0x08:
         if (ram_btst(0xFFFFD00Au, 0))
             break;
+        Rando_BossBeaten(RANDO_LUNE);
         portrait_talk(1, 4, 0x0B, 0x0298E8);
         ram_bset(0xFFFFD009u, 4);   /* the next conversation follows straight on */
         ram_w8(obj + OBJ_FRAME_COUNTER, 0);
@@ -266,7 +281,8 @@ static void kara(uint32_t obj, uint8_t talk_id, uint32_t mappings, uint32_t scri
             ram_w8(0xFFFFD122u, 0);
             ram_w8(0xFFFFD123u, ram_u8(obj + TALK_ID));
             ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, 1);
-            ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
+            Rando_StoryMembers(1);
+            Rando_Meet(4);
             next_routine(obj);
         }
         draw_solid(obj);
@@ -305,9 +321,10 @@ void Obj_AronDahliaKara(uint32_t obj)
     draw_solid(obj);
 }
 
+static bool third_generation(void) { return ram_u16(RAM_GENERATION_INDEX) >= GEN_SEAN; }
 static uint16_t generation_background(void)
 {
-    return bus_read16(BACKGROUNDS_BY_GEN + (uint32_t)(ram_u16(RAM_GENERATION_INDEX) - GEN_SEAN) * 2);
+    return bus_read16(BACKGROUNDS_BY_GEN + (third_generation() ? ram_u16(RAM_GENERATION_INDEX) - GEN_SEAN : 0u) * 2);
 }
 
 /* After the talk, both leave a chest behind in their place. */
@@ -324,7 +341,7 @@ void Obj_SageIsleSiren(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
-        if (flag(EVENT_SIREN_SAGE)) {
+        if (flag(EVENT_SIREN_SAGE) || !third_generation()) {   /* the port's Randomizer: he can be got to sooner */
             ram_w16(obj, 0);
             return;
         }
@@ -364,7 +381,7 @@ void Obj_Miun(uint32_t obj)
             ram_w16(obj, 0);
             return;
         }
-        if (!flag(EVENT_ORAKIO_SWORD)) {
+        if (!flag(EVENT_ORAKIO_SWORD) || !third_generation()) {
             ram_w16(obj + OBJ_FRAME_COUNTER, 0);
             ram_w16(obj + OBJ_MAPPING_FRAME, 0);
             ram_w32(obj + OBJ_MAPPINGS, SPRMAP_MIUN_SIREN_ALAIR);
@@ -454,6 +471,14 @@ void Obj_OrakioSword(uint32_t obj)
     case 0x04:
         if (on_sword(obj)) {
             ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 2);
+            if (Rando_Weapons()) {   /* the port's Randomizer: as from a chest */
+                bool taken = TakeFoundItem(Rando_SwordContents());
+                if (taken)
+                    ram_w8(RAM_EVENT_FLAGS + EVENT_ORAKIO_SWORD, 0xFF);
+                ram_w16(obj + OBJ_ROUTINE, taken ? 0x0C : 8);
+                ground_draw(obj);
+                return;
+            }
             int member = FindInventoryRoom();
             if (member < 0) {
                 ram_w16(RAM_SCRIPT_OFFSET, (uint16_t)(0x0286CE - ADDR_GameScript));
@@ -561,6 +586,7 @@ void Obj_LashuteRulakir(uint32_t obj)
             draw_solid(obj);
             return;
         }
+        Rando_BossBeaten(RANDO_RULAKIR);
         ram_w16(RAM_SCRIPT_OFFSET, (uint16_t)(0x02F85C - ADDR_GameScript));
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 2);
         ram_w8(obj + OBJ_FRAME_COUNTER, 0);
@@ -612,6 +638,13 @@ void Obj_ChestDarkForce(uint32_t obj)
             return;
         }
         if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_3, 5) && Obj_IsFacedByPlayer(obj)) {
+            if (Rando_StoryItems() &&   /* the port's Randomizer */
+                !(Rando_StoryFound(RANDO_MEGIDO) && Rando_StoryFound(RANDO_GRANTZ))) {
+                ram_bclr(RAM_GLOBAL_STATUS_FLAGS_3, 5);
+                ram_w16(RAM_SCRIPT_OFFSET, SCRIPT_NONE);
+                f1menu_notice("Sealed: needs Megido and Grantz");
+                break;
+            }
             ram_w8(RAM_EVENT_FLAGS + EVENT_DARK_FORCE, 0xFF);
             ram_bset(0xFFFFD008u, 1);
             ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 1);

@@ -9,8 +9,13 @@
  * (15 items each) and sets the script line that announces it; the map
  * controls then show that line.
  */
+#include <stdio.h>
+
 #include "game.h"
 #include "window.h"
+#include "rando.h"
+#include "roster.h"
+#include "ui/f1menu.h"
 #include "rom_addresses.h"
 
 #define CHEST_ITEM      0x30   /* word */
@@ -57,26 +62,64 @@ void AddItemTo(int member, uint16_t item)
     ram_w32(RAM_MISC_NAME_SAVED_1, ADDR_InventoryNameData + bus_read16(ADDR_InventoryData + item + 2u));
 }
 
-/* Returns false when nobody has room (the "can't carry" line is set). */
-static bool add_to_inventory(uint32_t obj)
+/* The port's Randomizer: one more of the five legendary weapons. It counts
+ * as found just after this. */
+static void weapon_note(uint16_t item)
 {
-    ram_bclr(RAM_GLOBAL_STATUS_FLAGS_3, 5);
+    if (!Rando_IsWeapon(item))
+        return;
+    char note[36];
+    int n = Rando_WeaponsFound() + 1;
+    if (n < RANDO_WEAPONS)
+        snprintf(note, sizeof note, "Legendary weapons: %d of %d", n, RANDO_WEAPONS);
+    else
+        snprintf(note, sizeof note, "All five weapons! Go to Sage Isle");
+    f1menu_notice(note);
+}
+
+/* Gives what was found and sets the line that says so. Returns false when
+ * nobody has room (the "can't carry" line is set). */
+bool TakeFoundItem(uint16_t found)
+{
+    if (Rando_TakeKey(found)) {   /* the port's Randomizer: no room needed */
+        ram_w32(RAM_CHAR_NAME_SAVED, CHAR_NAME_IN_SLOT);
+        ram_w16(RAM_SCRIPT_OFFSET, ADDR_ScriptChestFound - ADDR_GameScript);
+        return true;
+    }
     int member = FindInventoryRoom();
+    if (member < 0 && Rando_Eras()) {   /* full bags: into the bank (Meseta needs no room) */
+        ram_w32(RAM_CHAR_NAME_SAVED, CHAR_NAME_IN_SLOT);
+        if (found & 0x8000) {
+            member = 0;
+        } else if (Bank_Put(found)) {
+            ram_w32(RAM_MISC_NAME_SAVED_1, ADDR_InventoryNameData + bus_read16(ADDR_InventoryData + found + 2u));
+            ram_w16(RAM_SCRIPT_OFFSET, ADDR_ScriptChestFound - ADDR_GameScript);
+            f1menu_notice("Bags full: sent to the bank");
+            weapon_note(found);
+            return true;
+        }
+    }
     if (member < 0) {
         ram_w16(RAM_SCRIPT_OFFSET, ADDR_ScriptChestFull - ADDR_GameScript);
         return false;
     }
-    uint16_t item = ram_u16(obj + CHEST_ITEM);
-    if (item & 0x8000) {   /* money */
-        uint32_t meseta = item & 0x7FFF;
+    if (found & 0x8000) {   /* money */
+        uint32_t meseta = found & 0x7FFF;
         ram_w32(RAM_MONEY_OWNED, ram_u32(RAM_MONEY_OWNED) + meseta);
         ram_w32(RAM_MISC_NAME_SAVED_2, meseta);
         ram_w16(RAM_SCRIPT_OFFSET, ADDR_ScriptChestMoney - ADDR_GameScript);
         return true;
     }
-    AddItemTo(member, item);
+    AddItemTo(member, found);
     ram_w16(RAM_SCRIPT_OFFSET, ADDR_ScriptChestFound - ADDR_GameScript);
+    weapon_note(found);
     return true;
+}
+
+static bool add_to_inventory(uint32_t obj)
+{
+    ram_bclr(RAM_GLOBAL_STATUS_FLAGS_3, 5);
+    return TakeFoundItem(ram_u16(obj + CHEST_ITEM));
 }
 
 static void chest_draw(uint32_t obj)
@@ -102,7 +145,7 @@ void Obj_TreasureChest(uint32_t obj)
         uint32_t data = ADDR_TreasureChestData + id * 6u;
         ram_w16(obj + OBJ_X_POS, bus_read16(data));
         ram_w16(obj + OBJ_Y_POS, bus_read16(data + 2));
-        ram_w16(obj + CHEST_ITEM, bus_read16(data + 4));
+        ram_w16(obj + CHEST_ITEM, Rando_ChestContents(id, bus_read16(data + 4)));
         ram_w16(obj + OBJ_ROUTINE, 4);
         if (ram_u8(RAM_TREASURE_CHEST_FLAGS + id)) {   /* already open */
             ram_w16(obj + OBJ_MAPPING_FRAME, 2);
@@ -118,6 +161,7 @@ void Obj_TreasureChest(uint32_t obj)
         }
         if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_3, 5) && Obj_IsFacedByPlayer(obj) && add_to_inventory(obj)) {
             ram_w8(RAM_TREASURE_CHEST_FLAGS + ram_u8(obj + CHEST_ID), 0xFF);
+            Rando_ChestOpened(ram_u8(obj + CHEST_ID));   /* the port */
             ram_w16(obj + OBJ_MAPPING_FRAME, (uint16_t)(ram_u16(obj + OBJ_MAPPING_FRAME) + 2));
             ram_w16(obj + OBJ_ROUTINE, 8);
             UpdateSFX2(SFX_CHEST);

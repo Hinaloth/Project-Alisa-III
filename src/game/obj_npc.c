@@ -16,6 +16,7 @@
  * its text becomes the script to run.
  */
 #include "game.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 #define NPC_STEP_DX     0x1E   /* byte */
@@ -45,12 +46,24 @@ static uint32_t cell(uint16_t row, uint16_t col)
     return RAM_OBJ_COLLISION_DATA + (row & 0xFC0) + (col & 0x3F);
 }
 
+/* The cells are a ring of 512 x 512 pixels. With the map zoomed out (the
+ * port) objects further off move and are drawn too: they would mark cells
+ * that stand for other places, near the player. Up to 240 pixels from the
+ * middle of the view none can, and what someone walking off leaves there is
+ * beyond the blocks still to be drawn, which clear it. */
+static bool out_of_cells(uint32_t obj)
+{
+    int dx = (int16_t)ram_u16(obj + OBJ_SPRITE_X_POS) - 0x80 - 160;
+    int dy = (int16_t)ram_u16(obj + OBJ_SPRITE_Y_POS) - 0x80 - 112;
+    return ram_btst(obj, 5) || dx < -240 || dx >= 240 || dy < -240 || dy >= 240;
+}
+
 /* Obj_SetCollisionData: an NPC occupies the middle 2x2 cells of a 4x4
  * square (bit 1); the rest of the square is cleared, which erases where it
  * stood a pixel ago. */
 void Obj_SetCollisionData(uint32_t obj)
 {
-    if (ram_btst(obj, 5))
+    if (out_of_cells(obj))
         return;
     uint16_t row = (uint16_t)(((((ram_u16(obj + OBJ_Y_POS) - 0x80) >> 3) - 3) & 0x3F) << 6);
     uint16_t col = (uint16_t)((((ram_u16(obj + OBJ_X_POS) - 0x80) >> 3) - 2) & 0x3F);
@@ -70,7 +83,7 @@ void Obj_SetCollisionData(uint32_t obj)
 /* Obj_SetCollisionData2: clears the whole 4x4 square (an opened door). */
 void Obj_ClearCollisionData(uint32_t obj)
 {
-    if (ram_btst(obj, 5))
+    if (out_of_cells(obj))
         return;
     uint16_t row = (uint16_t)(((((ram_u16(obj + OBJ_Y_POS) - 0x80) >> 3) - 3) & 0x3F) << 6);
     uint16_t col = (uint16_t)((((ram_u16(obj + OBJ_X_POS) - 0x80) >> 3) - 2) & 0x3F);
@@ -525,6 +538,10 @@ void Obj_ShusoranLyle(uint32_t obj)
         ram_w8(obj + OBJ_FACING_DIR, 0xFF);
         ram_w16(obj + OBJ_X_POS, (uint16_t)(ram_u16(RAM_PRIMARY_OBJ_TABLE + 0x200 + OBJ_X_POS) - 0x40));
         ram_w16(obj + OBJ_Y_POS, ram_u16(RAM_PRIMARY_OBJ_TABLE + 0x200 + OBJ_Y_POS));
+        if (Rando_People()) {   /* the port: nobody may be in slot 3, so from where the last of four would stand */
+            ram_w16(obj + OBJ_X_POS, (uint16_t)(ram_u16(RAM_MAP_CONTROLS + OBJ_X_POS) - 0x40));
+            ram_w16(obj + OBJ_Y_POS, (uint16_t)(ram_u16(RAM_MAP_CONTROLS + OBJ_Y_POS) + 0x30));
+        }
         ram_w16(obj + OBJ_SCRIPT_OFFS, 0x26BB6 - ADDR_GameScript);
         ram_w16(obj + NPC_RANGE, LYLE_PATH);
         ram_w8(obj + NPC_TALK_ID, 3);
@@ -561,6 +578,7 @@ void Obj_ShusoranLyle(uint32_t obj)
     case 0x14:   /* after the battle */
         if (ram_btst(RAM_BATTLE_FLAGS, 0))
             break;
+        Rando_BossBeaten(RANDO_LYLE);
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, 1);
         ram_w8(RAM_PORTRAIT_LEFT, 0);
         ram_w8(RAM_PORTRAIT_RIGHT, ram_u8(obj + NPC_TALK_ID));
@@ -640,6 +658,7 @@ static void shopkeeper(uint32_t obj, int dy, int dx)
             uint8_t item = bus_read8(list + i);
             ram_w16(RAM_SHOP_ITEMS + i * 2, item == 0xFF ? 0xFFFF : (uint16_t)(item << 4));
         }
+        Rando_StockShop(shop & 0xFF, RAM_SHOP_ITEMS);   /* the port's Randomizer */
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, 4);   /* shop screen */
     }
     actor_draw(obj);
@@ -838,7 +857,7 @@ void Obj_YaataOldMan(uint32_t obj)
         ram_w16(obj, 0);
         return;
     }
-    if (ram_u16(RAM_PARTY_MEMBERS_NUM) == 0) {
+    if (Rando_People() ? !Rando_Met("Mieu") : ram_u16(RAM_PARTY_MEMBERS_NUM) == 0) {
         become_npc(obj);
         return;
     }
@@ -893,6 +912,10 @@ void Obj_CilleKing(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
+        if (Rando_NotHere(0) || Rando_EraWed(0)) {   /* beaten, and married since */
+            ram_w16(obj, 0);
+            return;
+        }
         ram_w16(obj + OBJ_FRAME_COUNTER, 0);
         ram_w16(obj + OBJ_SCRIPT_OFFS, (uint16_t)CILLE_KING_SCRIPT);
         ram_w16(obj + NPC_RANGE, 0x5E);
@@ -917,6 +940,7 @@ void Obj_CilleKing(uint32_t obj)
     case 0x08:
         if (ram_btst(0xFFFFD00Au, 0))   /* still fighting */
             break;
+        Rando_BossBeaten(RANDO_CILLE_KING);
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 2);
         ram_w8(0xFFFFD122u, 0);
         ram_w8(0xFFFFD123u, ram_u8(obj + NPC_TALK_ID));
@@ -997,6 +1021,10 @@ void Obj_AzuraSiren(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
+        if (Rando_NotHere(GEN_AYN) || Rando_EraWed(1)) {   /* beaten, and married since */
+            ram_w16(obj, 0);
+            return;
+        }
         ram_w32(obj + OBJ_MAPPINGS, ADDR_SprMap_MiunSirenAlair);
         ram_w16(obj + OBJ_SPRITE_TYPE, 0x10);
         ram_w16(obj + OBJ_FRAME_COUNTER, 0);
@@ -1032,6 +1060,7 @@ void Obj_AzuraSiren(uint32_t obj)
     case 0x08:
         if (ram_btst(0xFFFFD00Au, 0))
             break;
+        Rando_BossBeaten(RANDO_SIREN);
         ram_w8(0xFFFFD122u, 0);
         ram_w8(0xFFFFD123u, 2);
         ram_bset(0xFFFFD009u, 4);   /* the bride screen follows: no field in between */

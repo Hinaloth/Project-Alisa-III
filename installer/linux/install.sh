@@ -156,7 +156,7 @@ while :; do
     problem=""
     if ! mkdir -p "$dir" 2>/dev/null || [ ! -w "$dir" ]; then
         problem="The game can't be installed there, because your account can't write to it: $dir"
-    elif [ ! -f "$dir/alisa3" ] && [ -n "$(ls -A "$dir" | grep -vx install.log)" ] && [ ! -f "$dir/alisa3.srm" ]; then
+    elif [ ! -f "$dir/alisa3" ] && [ -n "$(ls -A "$dir" | grep -vx install.log)" ] && [ ! -f "$dir/alisa3.srm" ] && [ ! -d "$dir/save" ]; then
         problem="That folder already has other files in it. Choose an empty or new folder: $dir"
     elif [ "$(df -Pk "$dir" | awk 'NR==2 {print $4}')" -lt @NEED_KB@ ]; then
         problem="There is not enough room there. The game takes about 6 MB, but compiling it needs @NEED_MB@ MB for a moment."
@@ -171,7 +171,7 @@ dir=$(readlink -f "$dir")
 # --- an existing save next to the ROM ----------------------------------------
 
 save="${rom%.*}.srm"
-if [ -f "$save" ] && [ ! -f "$dir/alisa3.srm" ]; then
+if [ -f "$save" ] && [ ! -f "$dir/alisa3.srm" ] && [ ! -d "$dir/save" ]; then
     if [ $yes = 0 ]; then
         ask_yes "There is a save next to your ROM ($(basename "$save")). Copy it into the game? The original stays as it is." && import=1
     fi

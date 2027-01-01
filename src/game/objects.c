@@ -9,6 +9,7 @@
 #include "game.h"
 #include "rom_addresses.h"
 #include "fieldview.h"
+#include "rando.h"
 
 /* $D400-$D7FF; a type $14 object writes up to 16 pieces at once. */
 #define SPRITE_BUFFER_ROOM ((128 - 16) * 8)
@@ -122,11 +123,18 @@ static bool build_object_sprite(uint32_t obj, uint32_t *out, uint8_t *count_io)
         int facing = (int8_t)ram_u8(obj + OBJ_FACING_DIR);
         uint32_t i = (uint32_t)(((ram_u16(obj + OBJ_MAPPING_FRAME) & 6) + (facing + 1) * 8) * 2);
         art = (art & 0xFFFF0000u) | (uint16_t)(art + bus_read16(t + 4 + i));
-        if (Obj_InNormalView(obj))
+        /* The port's Randomizer: someone in a scene isn't who walks in that
+         * slot, so they have pictures of their own, in the window plane's
+         * place (only battles show that). */
+        uint16_t moved = obj >= RAM_SECONDARY_OBJ_TABLE && Rando_People()
+                             ? LoadNativeWalker(art, bus_read16(map + 8) & 0x7FF) : 0;
+        if (moved)
+            ;
+        else if (Obj_InNormalView(obj))
             dma_queue_add_vram(art, cmd, 0x180);
         else
             dma_now_vram(art, cmd, 0x180);   /* only while the map is zoomed */
-        uint16_t attr = (uint16_t)(bus_read16(map + 8) | bus_read16(t + 6 + i) | art_tile_of(obj));
+        uint16_t attr = (uint16_t)((bus_read16(map + 8) + moved) | bus_read16(t + 6 + i) | art_tile_of(obj));
         write_sprite(out, (int16_t)((int8_t)bus_read8(t) + sy), bus_read8(t + 2), count,
                      attr, (int16_t)((int8_t)bus_read8(t + 1) + sx));
         return true;

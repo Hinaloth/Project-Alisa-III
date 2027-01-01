@@ -35,9 +35,9 @@ C source (`src/`, `runtime/`), the Zig C compiler cut down to one target
 3. install the program, SDL 3 and the licences, and add shortcuts.
 
 The compiler and everything temporary is deleted afterwards. An installed
-copy keeps `alisa3.srm` and `settings.cfg` next to the program; installing
-again over it updates the game and leaves both alone, and so does
-uninstalling.
+copy keeps the `save` folder and `settings.cfg` next to the program; installing
+again over it updates the game and leaves both alone. Uninstalling removes
+`settings.cfg` and keeps the saves.
 
     romcheck.c              checks and de-interleaves the ROM (Linux)
     linux/install.sh        the installer; its files are appended to it

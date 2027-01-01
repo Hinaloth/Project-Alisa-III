@@ -3,6 +3,7 @@
  */
 #include "window.h"
 #include "game.h"
+#include "rando.h"
 #include "vdp.h"
 #include "rom_addresses.h"
 
@@ -173,7 +174,10 @@ static void run_text(TextCursor *c)
             uint32_t saved = c->src;
             c->src = ram_u32(RAM_CHAR_NAME_SAVED + n);
             ram_bset(WV_TEXT_FLAGS, 4);
+            uint16_t colour = Rando_TextColour(c->src);   /* the port's Randomizer */
+            c->attr |= colour;
             run_text(c);
+            c->attr = (uint16_t)(c->attr & ~colour);
             c->src = saved;
             continue;
         }
@@ -213,7 +217,7 @@ void Win_SetupText(uint32_t text, uint32_t dest, uint16_t attr)
         .src = text, .line = dest, .out = dest,
         .stride = wv16(WV_WIDTH),
         .left = (int16_t)wv16(WV_CHARS_PER_LINE),
-        .mark = 0, .attr = attr,
+        .mark = 0, .attr = (uint16_t)(attr | Rando_TextColour(text)),
     };
     run_text(&c);
 }

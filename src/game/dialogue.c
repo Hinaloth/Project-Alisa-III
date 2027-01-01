@@ -21,6 +21,7 @@
  * frame loop, the way the original does.
  */
 #include "game.h"
+#include "rando.h"
 #include "window.h"
 #include "rom_addresses.h"
 #include "tweaks.h"
@@ -83,8 +84,9 @@ static void dialogue_setup(void)
 
     /* Follow the entry chain while its "unless" flag is set. */
     uint32_t entry = ADDR_GameScript + ram_u16(RAM_SCRIPT_OFFSET);
-    while (ram_u8(RAM_EVENT_FLAGS + bus_read8(entry + 2)))
+    while (Rando_ScriptFlag(entry, bus_read8(entry + 2)))
         entry = ADDR_GameScript + bus_read16(entry);
+    entry = Rando_ScriptEntry(entry);   /* the port's Randomizer */
     ram_w8(RAM_EVENT_FLAGS + bus_read8(entry + 3), 0xFF);
 
     ram_bclr(WV_TEXT_FLAGS, 5);

@@ -28,6 +28,7 @@ typedef struct Settings {
     bool       pad_in_background;   /* the controller still plays while another window has focus */
     /* Quality of Life (choices: index into the lists in game/tweaks.c) */
     int        qol_encounter;    /* random battle rate, x0 ... x50 */
+    int        qol_bench_exp;    /* Randomizer: 0 none, 1 half, 2 as much as the party */
     int        qol_exp, qol_meseta;   /* battle reward multipliers */
     int        qol_zoom_world, qol_zoom_town;   /* 0 off, 1 x1.5, 2 x2 */
     bool       qol_minimap;
@@ -38,9 +39,12 @@ typedef struct Settings {
     bool       qol_debug;        /* the F1 menu shows its Debug page */
     bool       qol_shop_remember;   /* shops go back to the list after each sale or purchase */
     bool       qol_scroll_items;    /* item lists scroll a line at a time instead of by pages */
-    bool       qol_item_info;       /* a box on the item under the cursor */
+    bool       qol_item_info;       /* a box on the item or technique under the cursor */
     bool       qol_equip_marks;     /* buying equipment: up / down / = / x after each name */
     bool       qol_seven_files;     /* seven save files instead of the game's two */
+    /* The Randomizer's next new game (rando.h) */
+    bool       qol_auto_save;       /* entering a map saves, in a file of its own */
+    bool       rando_shops, rando_people, rando_starter, rando_weapon, rando_bundles, rando_spoiler;
     /* Cheats */
     bool       cheat_inf_hp, cheat_inf_tp, cheat_level_up;
 } Settings;

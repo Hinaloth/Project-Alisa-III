@@ -12,6 +12,7 @@
  * shown, which other actors (Maia, the dragon...) watch to know when to act.
  */
 #include "game.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 #define CS_POS          0x20   /* long: position in the list */
@@ -136,7 +137,7 @@ static void hero_intro(uint32_t obj, const HeroIntro *h)
         ram_bset(0xFFFFD008u, 2);
         ram_w16(0xFFFFD158u, h->background);
         ram_w8(RAM_EVENT_FLAGS + h->talked_flag, 0xFF);
-        ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 2));
+        Rando_StoryMembers(2);
         return;
     case 0x10:
         if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_3, 1))
@@ -520,6 +521,10 @@ void Obj_RebelCaveCutscene(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
+        if (Rando_NotHere(2)) {
+            ram_w16(obj, 0);
+            return;
+        }
         if (ram_u16(RAM_MAP_CONTROLS + OBJ_X_POS) != 0x3F0 || ram_u16(RAM_MAP_CONTROLS + OBJ_Y_POS) != 0x318)
             return;
         ram_bset(RAM_GLOBAL_STATUS_FLAGS, 2);   /* cutscene */
@@ -586,7 +591,8 @@ void Obj_RebelCaveCutscene(uint32_t obj)
         return;
     case 0x2C:   /* Ryan joins */
         if (every(obj, 0x0F)) {
-            ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
+            Rando_StoryMembers(1);
+            Rando_Meet(3);
             conversation(0, 3, 0x0296A2);
             next_routine(obj);
         }
@@ -596,6 +602,7 @@ void Obj_RebelCaveCutscene(uint32_t obj)
             return;
         ram_bclr(RAM_GLOBAL_STATUS_FLAGS, 2);
         ram_w8(RAM_EVENT_FLAGS + EVENT_RYAN_JOINED, 0xFF);
+        Rando_Joined("Ryan's", false);
         ram_w8(0xFFFFBCA0u + CHEST_RYAN, 0xFF);
         ram_w16(obj, 0);
         return;

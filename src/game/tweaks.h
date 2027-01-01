@@ -90,11 +90,18 @@ bool Tweaks_FieldSettled(void);
 /* Field_requests marks when it is inside a sub-screen (menu, battle...). */
 void Tweaks_SetFieldBusy(bool busy);
 /* Saves to file 0-6 as an inn would. Only when Tweaks_FieldIdle. */
+void Tweaks_MarkPlace(void);   /* notes where the party is, for a save to resume */
 void Tweaks_SaveGame(int slot);
 /* A file as the file lists show it ("Rhys - Lv 5 - Landen") or "Empty". */
 void Tweaks_SlotName(int slot, char *out, int n);
+void Tweaks_DescribeSave(int file, char *out, int n);
 /* How many save files there are: the game's two, or seven (QoL). */
 int  Tweaks_SaveFiles(void);
+/* Auto-save (QoL): each frame of the field, before anything else. Entering
+ * another map saves the game in a file of its own, SAVE_AUTO. Here: a game
+ * starts or was loaded, so where it is isn't new. */
+void Tweaks_AutoSave(void);
+void Tweaks_AutoSaveHere(void);
 /* The file holds a game that can be loaded. */
 bool Tweaks_SlotValid(int slot);
 /* Loading from the F1 menu: the request is kept outside the game's RAM,
@@ -159,15 +166,20 @@ int         Tweaks_PartySize(void);
 bool        Tweaks_BagFull(int member);
 int         Tweaks_BagCount(int member);
 void        Tweaks_MemberName(int member, char *who, int n);
-/* Two short lines on an item (an item word: its number in bits 4-11):
- * where it is worn and its numbers, or what it does; and who can wear it. */
-void        Tweaks_ItemInfo(uint16_t item, char *l1, char *l2, int n);
+/* Up to four short lines on an item (an item word: its number in bits
+ * 4-11): where it is worn and its numbers, or what it does; who can wear
+ * it; if it hits several enemies; what using it does, and where. */
+#define ITEM_INFO_LINES 4
+#define ITEM_INFO_LEN   37   /* 36 characters a line */
+void        Tweaks_ItemInfo(uint16_t item, char out[ITEM_INFO_LINES][ITEM_INFO_LEN]);
 /* The item under the cursor in a game list this frame (the info box). */
 /* `row`: the box's top row on screen (it is 6 rows high). */
 #define HOVER_TOP     0
 #define HOVER_BOTTOM  22
 #define HOVER_SHOP    20   /* over the shop's message window */
 void        Tweaks_HoverItem(uint16_t item, int row);
+/* The same for a technique (its id, even) of the party member in `slot`. */
+void        Tweaks_HoverTech(int slot, uint8_t tech, int row);
 bool        Tweaks_HoveredItem(uint16_t *item, int *row);
 /* Adds Meseta (at most 9,999,999 in all); returns the new total. */
 uint32_t    Tweaks_GiveMeseta(uint32_t amount);

@@ -28,6 +28,9 @@
 #include "settings.h"
 
 #include "game/game.h"     /* PlaySelectionSound */
+#include "game/rando.h"
+#include "game/roster.h"
+#include "vdp.h"
 #include "game/tweaks.h"   /* what Quality of Life and Cheats do in the game */
 #include "game/fieldview.h"
 #include "game/objective.h"
@@ -51,11 +54,14 @@ typedef struct Item {
     const char *(*name)(int);           /* IT_CHOICE */
     int         min, max, step;         /* IT_SLIDER */
     bool      (*enabled)(void);         /* NULL: always */
+    bool      (*grey)(int arg);         /* shown grey all the same, given bind */
     const char *(*disabled_help)(void); /* why it is greyed out */
     void      (*action)(void);          /* IT_ACTION */
     int         bind;                   /* IT_KEY, IT_PADBTN: BTN_*; else an argument */
     void      (*action_arg)(int);       /* IT_ACTION, given .bind */
     const char *(*help_arg)(int);       /* made each frame from .bind, in place of .help */
+    int       (*label_class)(int);      /* Rando_Class of the thing named, given bind: its colour */
+    int       (*value_class)(int);
     bool        confirm_twice;          /* IT_ACTION: a second press does it */
 } Item;
 
@@ -66,8 +72,9 @@ typedef struct Page {
 } Page;
 
 #define MAX_WORLDS 9
-enum { P_ROOT, P_TITLE, P_PC, P_DISPLAY, P_AUDIO, P_CONTROLS, P_QOL, P_CHEATS, P_SHOPS, P_SAVE,
-       P_DEBUG, P_TELEPORT, P_ITEMS, P_GIVE_WHO,
+enum { P_ROOT, P_TITLE, P_PC, P_DISPLAY, P_AUDIO, P_CONTROLS, P_QOL, P_QOL_BATTLES, P_QOL_MAPS, P_QOL_MENUS, P_QOL_FAST, P_CHEATS, P_SHOPS, P_SAVE,
+       P_DEBUG, P_TELEPORT, P_ITEMS, P_GIVE_WHO, P_RANDO, P_ERAS, P_KEYS, P_PARTS,
+       P_TRACK, P_AREA, P_WEAPONS, P_PEOPLE, P_PARTY, P_BENCH, P_BANK, P_BANK_WHO, P_BAG_WHO, P_BAG,
        P_TELEPORT_WORLD,                       /* one page per world */
        P_SHOPS_WORLD = P_TELEPORT_WORLD + MAX_WORLDS,
        P_COUNT = P_SHOPS_WORLD + MAX_WORLDS };
@@ -351,7 +358,7 @@ static const Item k_controls[] = {
     { IT_KEY, "Zoom in",  "Map zoom: closer, on a map.", .bind = BTN_ZOOM_IN },
     { IT_KEY, "Zoom out", "Map zoom: further, then back to normal.", .bind = BTN_ZOOM_OUT },
     { IT_KEY, "Minimap", "Hides or shows the minimap.", .bind = BTN_MINIMAP },
-    { IT_KEY, "Menu", "Opens and closes this menu. With no key, Escape does.", .bind = BTN_MENU },
+    { IT_KEY, "Menu", "Opens and closes this menu. Escape always opens it too.", .bind = BTN_MENU },
     { IT_ACTION, "Reset keyboard", "Put every key back.", .action = reset_keys },
     { IT_HEADER, .label = "Controller" },
     { IT_PADBTN, "Up",    "Button for Up.",    .bind = BTN_UP,    .enabled = have_pad, .disabled_help = why_no_pad },
@@ -378,6 +385,7 @@ static const Item k_controls[] = {
 /* ---- Quality of Life ----------------------------------------------------------- */
 
 static void start_close(void);
+static void sound_select(void);
 static void set_notice(const char *s);
 
 static void tweak_changed(void) { settings_save(); }
@@ -390,6 +398,8 @@ static int  get_meseta(void) { return g_settings.qol_meseta; }
 static void set_meseta(int v) { g_settings.qol_meseta = v; tweak_changed(); }
 static void refresh_root(void);
 
+static int  get_auto_save(void) { return g_settings.qol_auto_save; }
+static void set_auto_save(int v) { g_settings.qol_auto_save = v != 0; tweak_changed(); }
 static int  get_objective(void) { return g_settings.qol_objective; }
 static void set_objective(int v) { g_settings.qol_objective = v != 0; tweak_changed(); }
 static int  get_debug(void) { return g_settings.qol_debug; }
@@ -404,7 +414,7 @@ static bool can_load_now(void)
 {
     return ram_u16(RAM_GAME_SCREEN_INDEX) != SCREEN_MAINGAME || Tweaks_FieldIdle();
 }
-static bool can_load(int slot) { return can_load_now() && slot < Tweaks_SaveFiles() && Tweaks_SlotValid(slot); }
+static bool can_load(int slot) { return can_load_now() && (slot < Tweaks_SaveFiles() || slot == SAVE_AUTO) && Tweaks_SlotValid(slot); }
 static bool can_load_1(void) { return can_load(0); }
 static bool can_load_2(void) { return can_load(1); }
 static bool can_load_3(void) { return can_load(2); }
@@ -412,6 +422,7 @@ static bool can_load_4(void) { return can_load(3); }
 static bool can_load_5(void) { return can_load(4); }
 static bool can_load_6(void) { return can_load(5); }
 static bool can_load_7(void) { return can_load(6); }
+static bool can_load_auto(void) { return can_load(SAVE_AUTO); }
 static const char *why_no_load(void)
 {
     return can_load_now() ? "That file holds no game." : "Only while walking around a map.";
@@ -433,8 +444,8 @@ static void load_from(int slot)
 }
 static const char *slot_name(int slot)
 {
-    static char s[SAVE_FILES][48];
-    if (slot < 0 || slot >= SAVE_FILES)
+    static char s[SAVE_AUTO + 1][56];
+    if (slot < 0 || slot > SAVE_AUTO)
         return "";
     Tweaks_SlotName(slot, s[slot], sizeof s[0]);
     return s[slot];
@@ -479,12 +490,14 @@ static void reset_qol(void)
     g_settings.qol_encounter = d.qol_encounter;
     g_settings.qol_exp = d.qol_exp;
     g_settings.qol_meseta = d.qol_meseta;
+    g_settings.qol_bench_exp = d.qol_bench_exp;
     g_settings.qol_objective = d.qol_objective;
     g_settings.qol_debug = d.qol_debug;
     g_settings.qol_shop_remember = d.qol_shop_remember;
     g_settings.qol_scroll_items = d.qol_scroll_items;
     g_settings.qol_equip_marks = d.qol_equip_marks;
     g_settings.qol_item_info = d.qol_item_info;
+    g_settings.qol_auto_save = d.qol_auto_save;
     g_settings.qol_seven_files = d.qol_seven_files;
     g_settings.qol_zoom_world = d.qol_zoom_world;
     g_settings.qol_zoom_town = d.qol_zoom_town;
@@ -496,36 +509,26 @@ static void reset_qol(void)
     refresh_root();
 }
 
-static const Item k_qol[] = {
-    { IT_HEADER, .label = "Battles" },
+/* Bench XP can be set at the title and in a randomized game with a bench. */
+static int  get_bench_exp(void) { return g_settings.qol_bench_exp; }
+static void set_bench_exp(int v) { g_settings.qol_bench_exp = v; tweak_changed(); }
+static int  bench_exp_choices(void) { return 3; }
+static const char *bench_exp_name(int i) { return i == 0 ? "Off" : i == 1 ? "Half" : "Full"; }
+static bool has_bench(void) { return Rando_Eras() || ram_u16(RAM_GAME_SCREEN_INDEX) != SCREEN_MAINGAME; }
+static const char *why_no_bench(void) { return "Only in the Randomizer."; }
+
+static const Item k_qol_battles[] = {
     { IT_CHOICE, "Encounter rate", "How often random battles happen.",
       .get = get_rate, .set = set_rate, .count = Tweaks_EncounterChoices, .name = Tweaks_EncounterName },
     { IT_CHOICE, "Experience", "Experience won in battle.",
       .get = get_exp, .set = set_exp, .count = Tweaks_RewardChoices, .name = Tweaks_RewardName },
     { IT_CHOICE, "Meseta", "Meseta won in battle.",
       .get = get_meseta, .set = set_meseta, .count = Tweaks_RewardChoices, .name = Tweaks_RewardName },
-    { IT_HEADER, .label = "Story" },
-    { IT_TOGGLE, "Objective", "Shows what to do next under the first page of this menu.",
-      .get = get_objective, .set = set_objective },
-    { IT_HEADER, .label = "Menus" },
-    { IT_TOGGLE, "Remember shop choice", "After buying or selling, stay in the shop's list or the bag instead of going back to Buy / Sell.",
-      .get = get_shop_remember, .set = set_shop_remember },
-    { IT_TOGGLE, "Scrolling inventory", "Item lists in shops and Equip scroll a line at a time at the top and bottom, instead of turning pages.",
-      .get = get_scroll_items, .set = set_scroll_items },
-    { IT_TOGGLE, "Equipment marks", "Buying a weapon or armour, a mark after each name: ^ better, v worse, = no change, x can't equip it.",
-      .get = get_equip_marks, .set = set_equip_marks },
-    { IT_TOGGLE, "Item info", "A box on the item under the cursor in Item, Equip and shops: what it does or its numbers, and who can equip it.",
-      .get = get_item_info, .set = set_item_info },
-    { IT_HEADER, .label = "Saves" },
-    { IT_TOGGLE, "Seven save files", "Seven files instead of two, at inns, on the file screen and in Debug. Saved games are checked without a message.",
-      .get = get_seven_files, .set = set_seven_files },
-    { IT_HEADER, .label = "Fast button" },
-    { IT_CHOICE, "Walk speed", "Walking while Fast is held.",
-      .get = get_walk_speed, .set = set_walk_speed,
-      .count = Tweaks_WalkSpeedChoices, .name = Tweaks_WalkSpeedName },
-    { IT_TOGGLE, "Skip events", "Hold Fast to hurry scenes and text.",
-      .get = get_event_skip, .set = set_event_skip },
-    { IT_HEADER, .label = "Maps" },
+    { IT_CHOICE, "Bench XP", "Randomizer only: those on the bench gain as much as each of the party (Full), or half.",
+      .get = get_bench_exp, .set = set_bench_exp, .count = bench_exp_choices, .name = bench_exp_name,
+      .enabled = has_bench, .disabled_help = why_no_bench },
+};
+static const Item k_qol_maps[] = {
     { IT_CHOICE, "World map zoom", "See more of the world map.",
       .get = get_zoom_world, .set = set_zoom_world, .count = FieldView_ZoomChoices, .name = FieldView_ZoomName },
     { IT_CHOICE, "Town map zoom", "Towns, castles and dungeons.",
@@ -533,7 +536,36 @@ static const Item k_qol[] = {
     { IT_TOGGLE, "Minimap", "The whole map in a corner, while someone carries a Monitor.", .get = get_minimap, .set = set_minimap },
     { IT_TOGGLE, "Minimap markers", "Dungeons: unopened chests (yellow), stairs and exits (blue), people and bosses (pink). World map: towns and other places (white). Towns: none.",
       .get = get_marks, .set = set_marks, .enabled = minimap_on, .disabled_help = why_no_minimap },
-    { IT_HEADER, .label = "Debug" },
+};
+static const Item k_qol_menus[] = {
+    { IT_TOGGLE, "Remember shop choice", "After buying or selling, stay in the shop's list or the bag instead of going back to Buy / Sell.",
+      .get = get_shop_remember, .set = set_shop_remember },
+    { IT_TOGGLE, "Scrolling inventory", "Item lists in shops and Equip scroll a line at a time at the top and bottom, instead of turning pages.",
+      .get = get_scroll_items, .set = set_scroll_items },
+    { IT_TOGGLE, "Equipment marks", "Buying a weapon or armour, a mark after each name: ^ better, v worse, = no change, x can't equip it.",
+      .get = get_equip_marks, .set = set_equip_marks },
+    { IT_TOGGLE, "Item / Technique info", "A box on the item or technique under the cursor in the menus and shops: what it does, its numbers, who can use it and where.",
+      .get = get_item_info, .set = set_item_info },
+};
+static const Item k_qol_fast[] = {
+    { IT_CHOICE, "Walk speed", "Walking while Fast is held.",
+      .get = get_walk_speed, .set = set_walk_speed,
+      .count = Tweaks_WalkSpeedChoices, .name = Tweaks_WalkSpeedName },
+    { IT_TOGGLE, "Skip events", "Hold Fast to hurry scenes and text.",
+      .get = get_event_skip, .set = set_event_skip },
+};
+/* All of it fits without scrolling, here and on each page. */
+static const Item k_qol[] = {
+    { IT_PAGE, "Battles", "Encounter rate, experience and Meseta.", .page = P_QOL_BATTLES },
+    { IT_PAGE, "Maps", "Zoom and minimap.", .page = P_QOL_MAPS },
+    { IT_PAGE, "Shops and items", "Item lists, equipment marks, item and technique info.", .page = P_QOL_MENUS },
+    { IT_PAGE, "Fast button", "What holding Fast does.", .page = P_QOL_FAST },
+    { IT_TOGGLE, "Objective", "Shows what to do next under the first page of this menu.",
+      .get = get_objective, .set = set_objective },
+    { IT_TOGGLE, "Auto-save", "Saves on entering another map, in a file of its own below the others on the file screen. Your own files are never written over.",
+      .get = get_auto_save, .set = set_auto_save },
+    { IT_TOGGLE, "Seven save files", "Seven files instead of two, at inns, on the file screen and in Debug. Saved games are checked without a message.",
+      .get = get_seven_files, .set = set_seven_files },
     { IT_TOGGLE, "Debug menu", "Adds Debug to the first page of this menu: save or load anywhere, open any shop, teleport, give any item.",
       .get = get_debug, .set = set_debug },
     { IT_ACTION, "Reset to default", "Put every Quality of Life setting back.", .action = reset_qol },
@@ -604,6 +636,34 @@ static void teleport_to(int wi)
     if (Tweaks_Teleport(wi / 64, wi % 64))
         start_close();   /* the map changes as the menu closes */
 }
+/* ---- state (used by the pages that change under the cursor) ---- */
+#define MAX_DEPTH 8
+#define VISIBLE   8          /* entries shown at once */
+#define WIN_X     1
+#define WIN_W     38         /* wide enough for a saved game's "Name - Lv - Place" */
+#define PAGE_Y    4
+
+typedef enum { DEV_KEYBOARD, DEV_MOUSE, DEV_PAD } Device;
+
+static struct {
+    bool open, closing;
+    int  depth;
+    int  page[MAX_DEPTH], sel[MAX_DEPTH], scroll[MAX_DEPTH];
+    int  anim;               /* frames since the current page opened */
+    int  close_anim;
+    int  blink;
+    Device dev;
+    SDL_JoystickID pad_id;   /* the pad that last pressed something */
+    int  repeat_dir, repeat_timer;   /* held stick/d-pad on a controller */
+    /* Waiting for the key or button to put on an entry (IT_KEY/IT_PADBTN):
+     * that press goes to the entry and nowhere else. */
+    const Item *capture;
+    char notice[40];         /* shown in place of the help until the cursor moves */
+    const Item *armed;       /* a confirm_twice entry pressed once */
+} m;
+static void set_notice(const char *s);
+static void back(void);
+
 /* Give item: the item's description on the help line, then a page to
  * pick who gets it; a full bag is said and nothing is given. */
 static void push(int page);
@@ -615,9 +675,9 @@ static Item k_give_who[6];
 static const char *item_help(int i)
 {
     static char help[80];
-    char l1[40], l2[40];
-    Tweaks_ItemInfo((uint16_t)(i << 4), l1, l2, (int)sizeof l1);
-    snprintf(help, sizeof help, "%s %s", l1, l2);
+    char l[ITEM_INFO_LINES][ITEM_INFO_LEN];
+    Tweaks_ItemInfo((uint16_t)(i << 4), l);
+    snprintf(help, sizeof help, "%s %s", l[0], l[1]);
     return help;
 }
 
@@ -805,6 +865,8 @@ static const Item k_save[] = {
     SAVE_ENTRY(1), SAVE_ENTRY(2), SAVE_ENTRY(3), SAVE_ENTRY(4), SAVE_ENTRY(5), SAVE_ENTRY(6), SAVE_ENTRY(7),
     { IT_HEADER, .label = "Load" },
     LOAD_ENTRY(1), LOAD_ENTRY(2), LOAD_ENTRY(3), LOAD_ENTRY(4), LOAD_ENTRY(5), LOAD_ENTRY(6), LOAD_ENTRY(7),
+    { IT_ACTION, "", "The auto-save (QoL). Press twice: what isn't saved is lost.", .name = slot_name, .bind = SAVE_AUTO,
+      .action_arg = load_from, .confirm_twice = true, .enabled = can_load_auto, .disabled_help = why_no_load },
 };
 #undef SAVE_ENTRY
 #undef LOAD_ENTRY
@@ -832,9 +894,558 @@ static const Item k_root_title = { IT_ACTION, "Return to title", "Press twice: w
 static void title_start(int unused)
 {
     (void)unused;
+    Rando_SetActive(false);
     Tweaks_TitleGo();
     start_close();
 }
+/* The Randomizer page: the mode's own saved games, and the seed its next
+ * new game uses. */
+static void rando_start(int unused)
+{
+    (void)unused;
+    Rando_SetActive(true);
+    Tweaks_TitleGo();
+    start_close();
+}
+static const char *seed_text(uint32_t seed)
+{
+    static char s[12];
+    snprintf(s, sizeof s, "%08u", (unsigned)seed);
+    return s;
+}
+static const char *next_seed_name(int unused) { (void)unused; return seed_text(Rando_NextSeed()); }
+static void roll_seed(int unused) { (void)unused; Rando_RollNextSeed(); }
+static int  get_rando_shops(void)   { return g_settings.rando_shops; }
+static void set_rando_shops(int v)  { g_settings.rando_shops = v != 0; tweak_changed(); }
+static int  get_rando_people(void)  { return g_settings.rando_people; }
+static void set_rando_people(int v) { g_settings.rando_people = v != 0; tweak_changed(); }
+static int  get_rando_starter(void)  { return g_settings.rando_people && g_settings.rando_starter; }
+static void set_rando_starter(int v) { g_settings.rando_starter = v != 0; tweak_changed(); }
+static bool people_shuffled(void) { return g_settings.rando_people; }
+static const char *why_not_starter(void) { return "Needs Shuffled Party Members."; }
+static int  get_rando_weapon(void)   { return g_settings.rando_weapon; }
+static void set_rando_weapon(int v)  { g_settings.rando_weapon = v != 0; tweak_changed(); }
+static int  get_rando_bundles(void)  { return g_settings.rando_bundles; }
+static void set_rando_bundles(int v) { g_settings.rando_bundles = v != 0; tweak_changed(); }
+static int  get_rando_spoiler(void)  { return g_settings.rando_spoiler; }
+static void set_rando_spoiler(int v) { g_settings.rando_spoiler = v != 0; tweak_changed(); }
+static const Item k_rando[] = {
+    { IT_ACTION, "Start / Continue", "The Randomizer's own saved games.", .action_arg = rando_start },
+    { IT_ACTION, "Seed", "For a new game. Type digits, or OK for a random one.", .name = next_seed_name,
+      .action_arg = roll_seed },
+    { IT_TOGGLE, "Shuffled Shops", "For a new game: all a weapon or armor shop sells is shuffled.",
+      .get = get_rando_shops, .set = set_rando_shops },
+    { IT_TOGGLE, "Shuffled Party Members", "For a new game: anyone can be found anywhere, heroes too.",
+      .get = get_rando_people, .set = set_rando_people },
+    { IT_TOGGLE, "Random Starter Character", "For a new game: start as anyone. Rhys is then found like the others.",
+      .get = get_rando_starter, .set = set_rando_starter, .enabled = people_shuffled, .disabled_help = why_not_starter },
+    { IT_TOGGLE, "Guaranteed Early Weapon", "For a new game: one of the first three chests in Landen's dungeon has a weapon your first character can use.",
+      .get = get_rando_weapon, .set = set_rando_weapon },
+    { IT_TOGGLE, "XP Bundles", "For a new game: ten chests and bosses give experience on top of their find. The bench gets what Bench XP says.",
+      .get = get_rando_bundles, .set = set_rando_bundles },
+    { IT_TOGGLE, "Spoiler Log", "For a new game: writes where everything is to a text file in the save folder.",
+      .get = get_rando_spoiler, .set = set_rando_spoiler },
+};
+/* A digit typed on the Seed entry comes in from the right, as on a
+ * calculator; the oldest falls off the left. */
+static bool type_seed(SDL_Keycode k, const Item *it)
+{
+    if (it->action_arg != roll_seed)
+        return false;
+    int d = k >= SDLK_0 && k <= SDLK_9 ? (int)(k - SDLK_0) : k == SDLK_KP_0 ? 0 :
+            k >= SDLK_KP_1 && k <= SDLK_KP_9 ? (int)(k - SDLK_KP_1) + 1 : -1;
+    if (d < 0)
+        return false;
+    Rando_SetNextSeed((uint32_t)((Rando_NextSeed() * 10ull + (unsigned)d) % (RANDO_SEED_MAX + 1u)));
+    sound_select();
+    return true;
+}
+
+/* The eras: the ones whose key was found can be gone to. */
+static bool any_era(void) { return Rando_CanSwitch(); }
+static const char *why_not_era(void)
+{
+    return in_field() ? "Not in the middle of this scene." : why_not_in_field();
+}
+static const char *era_status(int e)
+{
+    return !Rando_EraOwned(e) ? "Locked" : e == ram_u16(RAM_GENERATION_INDEX) ? "Here" :
+           Rando_EraVisited(e) ? "Open" : "New";
+}
+static const char *era_help(int e)
+{
+    return !Rando_EraOwned(e) ? "Its key is still to be found." :
+           e == ram_u16(RAM_GENERATION_INDEX) ? "The generation being played." :
+           Rando_EraVisited(e) ? "Go on where you left this generation." : "Begin this generation.";
+}
+static void go_to_era(int e)
+{
+    if (!Rando_EraOwned(e) || e == ram_u16(RAM_GENERATION_INDEX))
+        return;
+    Rando_RequestEra(e);
+    start_close();
+}
+#define ERA(n) { IT_ACTION, NULL, .bind = n, .name = era_status, .help_arg = era_help, \
+                 .action_arg = go_to_era, .enabled = any_era, .disabled_help = why_not_era }
+static Item k_eras[ERAS] = { ERA(0), ERA(1), ERA(2), ERA(3), ERA(4), ERA(5), ERA(6) };
+static const Item k_root_eras = { IT_PAGE, "Generations", "Travel to another generation.", .page = P_ERAS };
+
+static bool never(void) { return false; }
+
+/* The key items: only looked at. The keys come first, then Wren's parts. */
+#define KEYS 5
+static const char *key_status(int i) { return Rando_HasKeyItem(Rando_KeyItem(i)) ? "Found" : "-"; }
+static const char *key_help(int i)
+{
+    static const char *const k_help[RANDO_KEY_ITEMS] = {
+        "Opens the Landen-Aquatica cave.", "Opens the Landen-Aridia cave.",
+        "Opens the Aridia-Draconia cave.", "Opens the Aridia-Frigidia cave.",
+        "Opens the way between the palaces.", "Lets Wren sail.",
+        "Lets Wren dive.", "Lets Wren fly.",
+    };
+    return k_help[i];
+}
+static void look(int unused) { (void)unused; }
+#define KEY(n) { IT_ACTION, NULL, .bind = n, .name = key_status, .help_arg = key_help, .action_arg = look }
+static Item k_keys[RANDO_KEY_ITEMS] = { KEY(0), KEY(1), KEY(2), KEY(3), KEY(4), KEY(5), KEY(6), KEY(7) };
+
+/* The tracker: what has been found, and every area with the checks in it,
+ * those that can be reached first. Made anew when its page opens. */
+#define AREA_CHECKS 32
+static Item s_track[RANDO_AREAS + 8];
+static Item s_area[AREA_CHECKS];
+static char s_area_names[AREA_CHECKS][20];
+static int  s_open_checks, s_left_checks;
+
+static void page_of(int page) { push(page); }
+/* Found, or a shop's the player has junked. */
+static bool place_over(int p) { return Rando_PlaceDone(p) || Rando_PlaceJunked(p); }
+static int area_count(int area, bool open_only)
+{
+    int n = 0;
+    for (int i = 0, p; (p = Rando_AreaPlace(area, i)) >= 0; i++)
+        n += !place_over(p) && (!open_only || Rando_PlaceOpen(p));
+    return n;
+}
+static const char *area_status(int area)
+{
+    static char text[24];
+    int open = area_count(area, true), left = area_count(area, false);
+    if (!left)
+        return "Done";
+    if (open)
+        snprintf(text, sizeof text, "%d open %2d left", open, left);
+    else
+        snprintf(text, sizeof text, "Closed %2d left", left);
+    return text;
+}
+/* The first one open, or else the first one left. */
+static const char *area_help(int area)
+{
+    int show = -1;
+    bool junk = false;
+    for (int i = 0, p; (p = Rando_AreaPlace(area, i)) >= 0; i++) {
+        junk |= Rando_PlaceJunked(p);
+        if (!place_over(p) && (show < 0 || (Rando_PlaceOpen(p) && !Rando_PlaceOpen(show))))
+            show = p;
+    }
+    return show >= 0 ? Rando_PlaceHelp(show) :
+           junk ? "Everything here has been found or junked." : "Everything here has been found.";
+}
+static const char *place_status(int p)
+{
+    static char text[24];
+    if (!Rando_PlaceDone(p) && !Rando_PlaceSeen(p))
+        return Rando_PlaceOpen(p) ? "Open" : "Closed";
+    uint16_t c = Rando_PlaceContents(p);
+    if (Rando_PlaceDone(p) && Rando_PlaceXp(p))
+        snprintf(text, sizeof text, "%s, %u XP", Rando_ContentsName(c), (unsigned)Rando_PlaceXp(p));
+    else
+        snprintf(text, sizeof text, "%s", Rando_ContentsName(c));
+    return text;
+}
+static int place_class(int p)
+{
+    return Rando_PlaceDone(p) || Rando_PlaceSeen(p) ? Rando_Class(Rando_PlaceContents(p)) : RANDO_FILLER;
+}
+static const char *place_help(int p)
+{
+    static char text[160];
+    if (Rando_PlaceDone(p))
+        return "Found: this is what it held.";
+    if (Rando_PlaceJunked(p))
+        return "Junked: counts as done here. It stays on sale.";
+    if (!Rando_PlaceSeen(p))
+        return Rando_PlaceHelp(p);
+    snprintf(text, sizeof text, "On sale for %u Meseta. %s", Rando_PlacePrice(p), Rando_PlaceHelp(p));
+    return text;
+}
+/* Grey: what can't be reached yet, and what was seen for sale and is bought
+ * (only the shops' names are known beforehand). */
+static bool place_grey(int p)
+{
+    return Rando_PlaceDone(p) ? Rando_PlaceSeen(p) : Rando_PlaceJunked(p) || !Rando_PlaceOpen(p);
+}
+/* What confirming does to a shop's check: junks it, or takes that back. */
+static void count_checks(void)
+{
+    s_open_checks = s_left_checks = 0;
+    for (int a = 0; a < RANDO_AREAS; a++) {
+        s_open_checks += area_count(a, true);
+        s_left_checks += area_count(a, false);
+    }
+}
+static void toggle_junk(int p)
+{
+    Rando_JunkPlace(p, !Rando_PlaceJunked(p));
+    count_checks();
+}
+static bool area_closed(int area) { return !area_count(area, true); }
+static void show_area(int area)
+{
+    int n = 0;
+    for (int p; n < AREA_CHECKS && (p = Rando_AreaPlace(area, n)) >= 0; n++) {
+        const char *only = Rando_PlaceOnly(p);
+        if (strcmp(Rando_PlaceName(p), "Chest"))
+            snprintf(s_area_names[n], sizeof s_area_names[n], "%s", Rando_PlaceName(p));
+        else
+            snprintf(s_area_names[n], sizeof s_area_names[n], only ? "Chest %d, %s only" : "Chest %d", n + 1, only);
+        s_area[n] = (Item){ IT_ACTION, s_area_names[n], .bind = p, .name = place_status, .help_arg = place_help,
+                            .action_arg = Rando_CanJunk(p) ? toggle_junk : look, .grey = place_grey,
+                            .value_class = place_class };
+    }
+    k_pages[P_AREA] = (Page){ Rando_AreaName(area), s_area, n };
+    push(P_AREA);
+}
+static const char *checks_status(int unused)
+{
+    (void)unused;
+    static char text[24];
+    snprintf(text, sizeof text, "%d open %2d left", s_open_checks, s_left_checks);
+    return text;
+}
+static const char *eras_found(int unused)
+{
+    (void)unused;
+    static char text[12];
+    int n = 0;
+    for (int e = 0; e < ERAS; e++)
+        n += Rando_EraOwned(e);
+    snprintf(text, sizeof text, "%d of %d >", n, ERAS);
+    return text;
+}
+static const char *keys_found(int page)
+{
+    static char text[12];
+    int n = 0;
+    int from = page == P_PARTS ? KEYS : 0, to = page == P_PARTS ? RANDO_KEY_ITEMS : KEYS;
+    for (int i = from; i < to; i++)
+        n += Rando_HasKeyItem(Rando_KeyItem(i));
+    snprintf(text, sizeof text, "%d of %d >", n, to - from);
+    return text;
+}
+static const char *weapons_found(int unused)
+{
+    (void)unused;
+    static char text[12];
+    int n = Rando_WeaponsFound();
+    for (int i = 0; i < RANDO_STORY_ITEMS; i++)
+        n += Rando_StoryFound(i);
+    snprintf(text, sizeof text, "%d of %d >", n, RANDO_WEAPONS + (Rando_StoryItems() ? RANDO_STORY_ITEMS : 0));
+    return text;
+}
+static const char *weapon_status(int i) { return Rando_WeaponFound(i) ? "Found" : "-"; }
+static const char *weapon_help(int unused)
+{
+    (void)unused;
+    return Rando_WeaponsFound() < RANDO_WEAPONS ? "Skyhaven waits for all five." :
+           ram_u8(RAM_EVENT_FLAGS + 0xE7) ? "They are Nei's weapons now." :
+           Rando_StoryItems() ? (Rando_StoryFound(RANDO_NEI) ? "Go to Skyhaven." : "Skyhaven waits for the Nei word.") :
+           ram_u8(RAM_EVENT_FLAGS + 0xE6) ? "Go to Skyhaven." : "A third-generation hero can learn the lost word on Sage Isle.";
+}
+static const char *story_status(int i) { return Rando_StoryFound(i) ? "Found" : "-"; }
+static const char *story_help(int i)
+{
+    return i == RANDO_NEI ? "Skyhaven needs it to empower the weapons." : "Dark Force's chest is sealed without it.";
+}
+static void show_weapons(int unused)
+{
+    (void)unused;
+    static Item s_weapons[RANDO_WEAPONS + RANDO_STORY_ITEMS];
+    for (int i = 0; i < RANDO_WEAPONS; i++)
+        s_weapons[i] = (Item){ IT_ACTION, Tweaks_ItemName(Rando_Weapon(i) >> 4), .bind = i, .name = weapon_status,
+                               .help_arg = weapon_help, .action_arg = look };
+    int n = RANDO_WEAPONS;
+    for (int i = 0; i < RANDO_STORY_ITEMS && Rando_StoryItems(); i++)
+        s_weapons[n++] = (Item){ IT_ACTION, Rando_StoryName(i), .bind = i, .name = story_status,
+                                 .help_arg = story_help, .action_arg = look };
+    k_pages[P_WEAPONS] = (Page){ Rando_StoryItems() ? "For the finale" : "Legendary weapons", s_weapons, n };
+    push(P_WEAPONS);
+}
+static const char *people_found(int unused)
+{
+    (void)unused;
+    static char text[12];
+    int n = 0;
+    for (int i = 0; i < Rando_PeopleCount(); i++)
+        n += Rando_PersonFound(i);
+    snprintf(text, sizeof text, "%d of %d >", n, Rando_PeopleCount());
+    return text;
+}
+static const char *found_status(int i)
+{
+    return !Rando_PersonFound(i) ? "-" : Roster_InParty(Rando_Person(i)) ? "In the party" : "On the bench";
+}
+static const char *found_help(int i)
+{
+    return !strcmp(Rando_PersonName(i), "Wren") ? "His parts do nothing without him." : "Can come along in every generation once found.";
+}
+static void show_people(int unused)
+{
+    (void)unused;
+    static Item s_people[RANDO_PEOPLE];
+    for (int i = 0; i < Rando_PeopleCount(); i++)
+        s_people[i] = (Item){ IT_ACTION, Rando_PersonName(i), .bind = i, .name = found_status, .help_arg = found_help,
+                              .action_arg = look };
+    k_pages[P_PEOPLE] = (Page){ "People", s_people, Rando_PeopleCount() };
+    push(P_PEOPLE);
+}
+static void build_tracker(void)
+{
+    int n = 0;
+    if (Rando_Eras())
+        s_track[n++] = (Item){ IT_ACTION, "Generations", "Whose keys have been found.", .bind = P_ERAS,
+                               .name = eras_found, .action_arg = page_of };
+    if (Rando_KeyItems()) {
+        s_track[n++] = (Item){ IT_ACTION, "Keys", "The gems and the Pendant, which open caves and palaces.",
+                               .bind = P_KEYS, .name = keys_found, .action_arg = page_of };
+        s_track[n++] = (Item){ IT_ACTION, "Parts", "What Wren needs to sail, dive and fly.",
+                               .bind = P_PARTS, .name = keys_found, .action_arg = page_of };
+    }
+    if (Rando_Weapons())
+        s_track[n++] = (Item){ IT_ACTION, Rando_StoryItems() ? "Finale" : "Weapons",
+                               Rando_StoryItems() ? "The weapons, the Nei word, Megido and Grantz." :
+                               "The five legendary weapons.", .name = weapons_found,
+                               .action_arg = show_weapons };
+    if (Rando_People())
+        s_track[n++] = (Item){ IT_ACTION, "People", "Who has been found, in any generation.", .name = people_found,
+                               .action_arg = show_people };
+    s_track[n++] = (Item){ IT_ACTION, "All checks", "Open: can be reached with what you have now.",
+                           .name = checks_status, .action_arg = look };
+    s_track[n++] = (Item){ IT_HEADER, .label = "Areas" };
+    count_checks();
+    for (int pass = 0; pass < 3; pass++)   /* open, closed, done */
+        for (int a = 0; a < RANDO_AREAS; a++) {
+            int open = area_count(a, true), left = area_count(a, false);
+            if (Rando_AreaPlace(a, 0) < 0 || (open ? 0 : left ? 1 : 2) != pass)
+                continue;
+            s_track[n++] = (Item){ IT_ACTION, Rando_AreaName(a), .bind = a, .name = area_status,
+                                   .help_arg = area_help, .action_arg = show_area, .grey = area_closed };
+        }
+    k_pages[P_TRACK] = (Page){ "Tracker", s_track, n };
+}
+static const Item k_root_track = { IT_PAGE, "Tracker", "What you have found, and where there is more to find.",
+    .page = P_TRACK };
+
+/* Bank and bench. The party's places from the second on can be given to
+ * anyone who has joined in any era. */
+static Item s_party[PARTY_SLOTS + 4], s_bench[PERSONS + 1], s_bank[BANK_ITEMS + 1], s_bank_who[PARTY_SLOTS],
+            s_bag_who[PARTY_SLOTS], s_bag[17];
+static char s_bench_title[24], s_bank_title[28], s_bag_title[24];
+static int  s_bench_slot, s_bank_item, s_bag_member;
+
+static const Item k_nobody = { IT_ACTION, "Nobody", "Others who join, in any generation, wait here.", .action_arg = look };
+static const Item k_nothing = { IT_ACTION, "Nothing", "What doesn't fit in the bags is sent to the bank.",
+    .action_arg = look };
+static int party_members(void) { int n = Tweaks_PartySize(); return n > PARTY_SLOTS ? PARTY_SLOTS : n; }
+static bool bank_open(void) { return Bank_Open(); }
+static const char *why_not_bank(void)
+{
+    return in_field() ? "The bank can't be reached from here." : why_not_in_field();
+}
+
+static const char *person_status(int person)
+{
+    static char text[24];
+    const char *from = Roster_From(person);
+    snprintf(text, sizeof text, from[0] ? "Lv %d  (%s)" : "Lv %d", Roster_Level(person), from);
+    return text;
+}
+static const char *slot_status(int slot) { return person_status(Roster_InSlot(slot)); }
+static const char *slot_help(int slot)
+{
+    const char *why = Roster_WhyStays(slot);
+    return why ? why : "Choose who takes this place.";
+}
+static void build_party(void);
+static void take_place(int person)
+{
+    const char *why = Roster_WhyNot(s_bench_slot, person);
+    if (why || !Roster_Swap(s_bench_slot, person)) {
+        set_notice(why ? why : "Not possible right now.");
+        return;
+    }
+    char msg[40];
+    snprintf(msg, sizeof msg, "%s joins the party.", Roster_Name(person));
+    build_party();
+    back();
+    set_notice(msg);
+}
+static const char *bench_help(int person)
+{
+    const char *why = Roster_WhyNot(s_bench_slot, person);
+    return why ? why : "Joins with their own bag and gear.";
+}
+static void choose_place(int slot)
+{
+    if (Roster_WhyStays(slot)) {
+        set_notice(Roster_WhyStays(slot));
+        return;
+    }
+    s_bench_slot = slot;
+    int n = 0;
+    for (int p = 0; p < PERSONS; p++)
+        if (Roster_Available(p) && !Roster_InParty(p))
+            s_bench[n++] = (Item){ IT_ACTION, Roster_Name(p), .bind = p, .name = person_status,
+                                   .help_arg = bench_help, .action_arg = take_place, .enabled = any_era,
+                                   .disabled_help = why_not_era };
+    if (!n)
+        s_bench[n++] = k_nobody;
+    snprintf(s_bench_title, sizeof s_bench_title, "In place of %s", Roster_Name(Roster_InSlot(slot)));
+    k_pages[P_BENCH] = (Page){ s_bench_title, s_bench, n };
+    push(P_BENCH);
+}
+
+static void rebuilt(int page, const char *title, const Item *items, int n)
+{
+    k_pages[page] = (Page){ title, items, n };
+    if (m.page[m.depth] == page) {   /* its list got shorter under the cursor */
+        if (m.sel[m.depth] >= n)
+            m.sel[m.depth] = n - 1;
+        if (m.scroll[m.depth] > 0 && m.scroll[m.depth] + VISIBLE > n)
+            m.scroll[m.depth] = n > VISIBLE ? n - VISIBLE : 0;
+    }
+}
+static const char *bank_status(int item)
+{
+    static char text[8];
+    snprintf(text, sizeof text, "x%d", Bank_Count(item));
+    return text;
+}
+static void withdraw_to(int member)
+{
+    char msg[40];
+    if (!Bank_Withdraw(s_bank_item, member)) {
+        snprintf(msg, sizeof msg, Tweaks_BagFull(member) ? "%s's bag is full." : "There are no more.",
+                 Roster_Name(Roster_InSlot(member)));
+        set_notice(msg);
+        return;
+    }
+    snprintf(msg, sizeof msg, "%s takes the %s.", Roster_Name(Roster_InSlot(member)), Tweaks_ItemName(s_bank_item));
+    set_notice(msg);
+}
+static void withdraw(int item)
+{
+    s_bank_item = item;
+    int n = party_members();
+    for (int i = 0; i < n; i++)
+        s_bank_who[i] = (Item){ IT_ACTION, Roster_Name(Roster_InSlot(i)), .bind = i, .help_arg = who_help,
+                                .action_arg = withdraw_to, .enabled = bank_open, .disabled_help = why_not_bank };
+    snprintf(s_bank_title, sizeof s_bank_title, "Give %s to", Tweaks_ItemName(item));
+    k_pages[P_BANK_WHO] = (Page){ s_bank_title, s_bank_who, n };
+    push(P_BANK_WHO);
+}
+static int item_class(int i) { return Rando_Class((uint16_t)(i << 4)); }
+static void build_bank(void)
+{
+    int n = 0;
+    for (int i = 0; i < BANK_ITEMS; i++)
+        if (Bank_Count(i))
+            s_bank[n++] = (Item){ IT_ACTION, Tweaks_ItemName(i), .bind = i, .name = bank_status, .help_arg = item_help,
+                                  .action_arg = withdraw, .enabled = bank_open, .disabled_help = why_not_bank,
+                                  .label_class = item_class };
+    if (!n)
+        s_bank[n++] = k_nothing;
+    rebuilt(P_BANK, "Withdraw", s_bank, n);
+}
+
+static const char *why_worn(void) { return "Worn, or needed by the story."; }
+static void build_bag(void);
+static void deposit(int i)
+{
+    char msg[40];
+    snprintf(msg, sizeof msg, "%s is in the bank.", Tweaks_ItemName((Bank_BagItem(s_bag_member, i) & 0xFF0) >> 4));
+    bool done = Bank_Deposit(s_bag_member, i);
+    build_bag();
+    set_notice(done ? msg : "The bank has no room for more.");
+}
+static int bag_class(int i) { return Rando_Class(Bank_BagItem(s_bag_member, i) & 0xFF0); }
+static const char *bag_help(int i) { return item_help((Bank_BagItem(s_bag_member, i) & 0xFF0) >> 4); }
+static void build_bag(void)
+{
+    int n = Bank_BagCount(s_bag_member);
+    if (n > 16)
+        n = 16;
+    for (int i = 0; i < n; i++) {
+        uint16_t item = Bank_BagItem(s_bag_member, i);
+        bool worn = item & 0x8000;
+        s_bag[i] = (Item){ IT_ACTION, Tweaks_ItemName((item & 0xFF0) >> 4), .bind = i, .help_arg = bag_help,
+                           .action_arg = deposit, .enabled = worn ? never : bank_open,
+                           .disabled_help = worn ? why_worn : why_not_bank, .label_class = bag_class };
+    }
+    if (!n)
+        s_bag[n++] = k_nothing;
+    snprintf(s_bag_title, sizeof s_bag_title, "%s's bag", Roster_Name(Roster_InSlot(s_bag_member)));
+    rebuilt(P_BAG, s_bag_title, s_bag, n);
+}
+static void open_bag(int member)
+{
+    s_bag_member = member;
+    build_bag();
+    push(P_BAG);
+}
+
+static void build_party(void)
+{
+    int n = 0, size = party_members();
+    s_party[n++] = (Item){ IT_HEADER, .label = "Party" };
+    for (int i = Rando_OneParty() ? 0 : 1; i < size; i++)
+        s_party[n++] = (Item){ IT_ACTION, Roster_Name(Roster_InSlot(i)), .bind = i, .name = slot_status,
+                               .help_arg = slot_help, .action_arg = choose_place, .enabled = any_era,
+                               .disabled_help = why_not_era };
+    if (size < 2) {
+        s_party[n] = k_nobody;
+        s_party[n++].label = "Nobody else yet";
+    }
+    s_party[n++] = (Item){ IT_HEADER, .label = "Bank" };
+    s_party[n++] = (Item){ IT_PAGE, "Withdraw", "Take something out. Not in dungeons.", .page = P_BANK };
+    s_party[n++] = (Item){ IT_PAGE, "Deposit", "Put something in. Not in dungeons.", .page = P_BAG_WHO };
+    rebuilt(P_PARTY, "Bank and bench", s_party, n);
+    for (int i = 0; i < size; i++)
+        s_bag_who[i] = (Item){ IT_ACTION, Roster_Name(Roster_InSlot(i)), .bind = i, .help_arg = who_help,
+                               .action_arg = open_bag };
+    k_pages[P_BAG_WHO] = (Page){ "Whose bag?", s_bag_who, size };
+}
+static const Item k_root_party = { IT_PAGE, "Bank and bench", "Change the party, and keep items for later.",
+    .page = P_PARTY };
+
+/* While a randomized game is played, Options shows its seed. */
+static const char *seed_shown(int unused) { (void)unused; return seed_text(Rando_Seed()); }
+static const char *why_seed_shown(void)
+{
+    static char text[160];
+    int o = Rando_Options();
+    if (Rando_Rules() < 8)
+        return "This game's Randomizer seed.";
+    snprintf(text, sizeof text, "Shuffled Shops: %s. Shuffled Party Members: %s. Random Starter: %s. Early Weapon: %s. XP Bundles: %s.",
+             o & RANDO_SHUFFLE_SHOPS ? "On" : "Off", o & RANDO_SHUFFLE_PEOPLE ? "On" : "Off",
+             o & RANDO_ANY_STARTER ? "On" : "Off", o & RANDO_EARLY_WEAPON ? "On" : "Off",
+             o & RANDO_XP_BUNDLES ? "On" : "Off");
+    return text;
+}
+static const Item k_root_seed = { IT_ACTION, "Seed", "", .name = seed_shown, .enabled = never,
+    .disabled_help = why_seed_shown };
+
 static void quit_game(int unused)
 {
     (void)unused;
@@ -845,12 +1456,13 @@ static void quit_game(int unused)
 }
 static const Item k_title[] = {
     { IT_ACTION, "Start / Continue", "Start a new game or continue a saved one.", .action_arg = title_start },
+    { IT_PAGE, "Randomizer", "The game with its treasures shuffled.", .page = P_RANDO },
     { IT_PAGE, "Options", "Settings, quality of life and cheats.", .page = P_ROOT },
     { IT_ACTION, "Quit game", "Close the game.", .action_arg = quit_game },
 };
 
 static const Item k_root_debug = { IT_PAGE, "Debug", "Save anywhere, shops, teleport and items.", .page = P_DEBUG };
-static Item k_root_now[8];
+static Item k_root_now[12];
 static const Item k_root[] = {
     { IT_PAGE, "PC Settings", "Display, sound and controls.", .page = P_PC },
     { IT_PAGE, "Quality of Life", "Helpers that make the game easier.", .page = P_QOL },
@@ -867,11 +1479,19 @@ static const Item k_pc[] = {
 static Page k_pages[P_COUNT] = {
     [P_ROOT]    = { "Options", k_root_now, 0 },   /* see refresh_root */
     [P_TITLE]   = PAGE("Menu", k_title),
+    [P_RANDO]   = PAGE("Randomizer", k_rando),
+    [P_ERAS]    = PAGE("Generations", k_eras),
+    [P_KEYS]    = { "Keys", k_keys, KEYS },
+    [P_PARTS]   = { "Parts", k_keys + KEYS, RANDO_KEY_ITEMS - KEYS },
     [P_PC]      = PAGE("PC Settings", k_pc),
     [P_DISPLAY] = PAGE("Display", k_display),
     [P_AUDIO]   = PAGE("Audio", k_audio),
     [P_CONTROLS] = PAGE("Controls", k_controls),
     [P_QOL]     = PAGE("Quality of Life", k_qol),
+    [P_QOL_BATTLES] = PAGE("Battles", k_qol_battles),
+    [P_QOL_MAPS]  = PAGE("Maps", k_qol_maps),
+    [P_QOL_MENUS] = PAGE("Shops and items", k_qol_menus),
+    [P_QOL_FAST]  = PAGE("Fast button", k_qol_fast),
     [P_CHEATS]  = PAGE("Cheats", k_cheats),
     [P_SHOPS]   = { "Shops", k_shop_worlds, 0 },   /* filled in by build_world_pages */
     [P_SAVE]    = PAGE("Save / Load", k_save),
@@ -884,30 +1504,6 @@ static Page k_pages[P_COUNT] = {
 
 /* ---- state --------------------------------------------------------------------- */
 
-#define MAX_DEPTH 8
-#define VISIBLE   8          /* entries shown at once */
-#define WIN_X     1
-#define WIN_W     38         /* wide enough for a saved game's "Name - Lv - Place" */
-#define PAGE_Y    4
-
-typedef enum { DEV_KEYBOARD, DEV_MOUSE, DEV_PAD } Device;
-
-static struct {
-    bool open, closing;
-    int  depth;
-    int  page[MAX_DEPTH], sel[MAX_DEPTH], scroll[MAX_DEPTH];
-    int  anim;               /* frames since the current page opened */
-    int  close_anim;
-    int  blink;
-    Device dev;
-    SDL_JoystickID pad_id;   /* the pad that last pressed something */
-    int  repeat_dir, repeat_timer;   /* held stick/d-pad on a controller */
-    /* Waiting for the key or button to put on an entry (IT_KEY/IT_PADBTN):
-     * that press goes to the entry and nowhere else. */
-    const Item *capture;
-    char notice[40];         /* shown in place of the help until the cursor moves */
-    const Item *armed;       /* a confirm_twice entry pressed once */
-} m;
 
 static void refresh_root(void)
 {
@@ -918,10 +1514,22 @@ static void refresh_root(void)
         rd++;
     const char *was = root->count ? root->items[m.sel[rd] < root->count ? m.sel[rd] : 0].label : NULL;
     int n = 0;
+    if (Rando_Eras() && ram_u16(RAM_GAME_SCREEN_INDEX) == SCREEN_MAINGAME) {
+        for (int e = 0; e < ERAS; e++)
+            k_eras[e].label = Rando_EraName(e);
+        k_root_now[n++] = k_root_eras;
+        k_root_now[n++] = k_root_party;
+        for (int i = 0; i < RANDO_KEY_ITEMS; i++)
+            k_keys[i].label = Tweaks_ItemName(Rando_KeyItem(i) >> 4);
+    }
+    if (Rando_Active() && ram_u16(RAM_GAME_SCREEN_INDEX) == SCREEN_MAINGAME)
+        k_root_now[n++] = k_root_track;
     for (unsigned i = 0; i < sizeof k_root / sizeof k_root[0]; i++)
         k_root_now[n++] = k_root[i];
     if (g_settings.qol_debug)
         k_root_now[n++] = k_root_debug;
+    if (Rando_Active() && ram_u16(RAM_GAME_SCREEN_INDEX) == SCREEN_MAINGAME)
+        k_root_now[n++] = k_root_seed;
     k_root_now[n++] = k_root_title;
     k_pages[P_ROOT].count = n;
     int d = 0;   /* the root's depth: 1 when opened from the title box */
@@ -1001,6 +1609,12 @@ static void push(int page)
 {
     if (m.depth + 1 >= MAX_DEPTH)
         return;
+    if (page == P_TRACK)
+        build_tracker();
+    else if (page == P_PARTY)
+        build_party();
+    else if (page == P_BANK)
+        build_bank();
     m.depth++;
     m.page[m.depth] = page;
     m.notice[0] = 0;
@@ -1023,6 +1637,8 @@ static void back(void)
         return;
     }
     m.depth--;
+    if (m.page[m.depth] == P_BANK)   /* what was taken out is gone from it */
+        build_bank();
     m.anim = 0;
     m.blink = 0;
     m.notice[0] = 0;
@@ -1255,18 +1871,24 @@ void f1menu_open_title(void)
 
 static void value_text(const Item *it, char *buf, size_t n);
 
+/* The pages that choose who walks along show the face of whoever is under
+ * the cursor, in a window of its own beside the list. */
+#define FACE_W 10
+static bool faces_shown(void) { return m.page[m.depth] == P_PARTY || m.page[m.depth] == P_BENCH; }
+static int  win_w(void) { return faces_shown() ? WIN_W - FACE_W : WIN_W; }
+
 /* Where the entries are on screen. */
 static int page_rows(void)
 {
     int n = cur_page()->count;
     return n < VISIBLE ? (n ? n : 1) : VISIBLE;
 }
-static int value_end(void) { return WIN_X + WIN_W - 2; }
+static int value_end(void) { return WIN_X + win_w() - 2; }
 
 /* Entry under the mouse (overlay cell), or -1. */
 static int item_at(int col, int row)
 {
-    if (col <= WIN_X || col >= WIN_X + WIN_W - 1)
+    if (col <= WIN_X || col >= WIN_X + win_w() - 1)
         return -1;
     int top = PAGE_Y + 1;
     if (row < top || row >= top + page_rows() * 2)
@@ -1350,6 +1972,13 @@ bool f1menu_event(const SDL_Event *ev)
             capture_event(ev);
         return mine;
     }
+    /* Escape is a second Menu key that can't be rebound: it opens the menu
+     * (it never quits the game), and inside it goes back a page as usual. */
+    if (ev->type == SDL_EVENT_KEY_DOWN && ev->key.key == SDLK_ESCAPE && !ev->key.repeat && !m.open) {
+        m.dev = DEV_KEYBOARD;
+        f1menu_open();
+        return true;
+    }
     if (ev->type == SDL_EVENT_KEY_DOWN && input_is_menu_key(ev->key.key) && !ev->key.repeat) {
         if (!m.open) {
             m.dev = DEV_KEYBOARD;
@@ -1388,7 +2017,10 @@ bool f1menu_event(const SDL_Event *ev)
         case SDLK_ESCAPE: case SDLK_BACKSPACE:
             if (!ev->key.repeat) back();
             break;
-        default: break;
+        default:
+            if (cur_page()->count)
+                type_seed(ev->key.key, &cur_page()->items[*cur_sel()]);
+            break;
         }
         return true;
     case SDL_EVENT_KEY_UP:
@@ -1531,20 +2163,23 @@ static void prompt_line(char *out, size_t n, const Item *it)
         else                       snprintf(out, n, "Esc:Back");
         return;
     }
+    const char *ok = !it || it->action_arg != toggle_junk ? "OK" : Rando_PlaceJunked(it->bind) ? "Unjunk" : "Junk";
     switch (m.dev) {
     case DEV_MOUSE:
-        snprintf(out, n, adjustable ? "Click:Change  Right click:Back" : "Click:OK  Right click:Back");
+        if (adjustable) snprintf(out, n, "Click:Change  Right click:Back");
+        else            snprintf(out, n, "Click:%s  Right click:Back", ok);
         break;
     case DEV_PAD: {
         char a[16], b[16];
         snprintf(a, sizeof a, "%s", pad_name(SDL_GAMEPAD_BUTTON_SOUTH));
         snprintf(b, sizeof b, "%s", pad_name(SDL_GAMEPAD_BUTTON_EAST));
         if (adjustable) snprintf(out, n, "Left/Right:Change  %s:Back", b);
-        else            snprintf(out, n, "%s:OK  %s:Back", a, b);
+        else            snprintf(out, n, "%s:%s  %s:Back", a, ok, b);
         break;
     }
     default:
-        snprintf(out, n, adjustable ? "Left/Right:Change  Esc:Back" : "Enter:OK  Esc:Back");
+        if (adjustable) snprintf(out, n, "Left/Right:Change  Esc:Back");
+        else            snprintf(out, n, "Enter:%s  Esc:Back", ok);
         break;
     }
 }
@@ -1625,7 +2260,7 @@ static void draw_value(int row, const Item *it, uint16_t pal)
 
 static void help_line(const char *help)
 {
-    static char shown[128];
+    static char shown[160];
     static int  tick;
     if (strcmp(shown, help) != 0) {   /* a new text starts from its beginning */
         snprintf(shown, sizeof shown, "%s", help);
@@ -1705,32 +2340,70 @@ static void draw_more(int row)
     /* The game's "more" marker (draw_more_arrows): a dot either side of
      * the word in the big letters. */
     static const uint16_t k_more[] = { 0x17, 0xAC, 0xAE, 0xB1, 0xA4, 0x17 };
-    int x = WIN_X + WIN_W / 2 - 3;
+    int x = WIN_X + win_w() / 2 - 3;
     for (int i = 0; i < 6; i++)
         ov_put(x + i, row, k_more[i]);
 }
 
 /* A short note in the corner while the game runs (the zoom keys). */
-static struct { char text[24]; int frames; } s_toast;
+static struct { char text[36]; int frames; } s_toast;   /* 35 letters fill the screen */
 
 void f1menu_toast(const char *text)
 {
     snprintf(s_toast.text, sizeof s_toast.text, "%s", text);
-    s_toast.frames = 90;
+    s_toast.frames = strlen(text) > 23 ? 180 : 90;   /* time to read it */
+}
+
+#define NOTICES 4
+#define NOTICE_FRAMES 180
+static char s_notice[NOTICES][40];   /* 1, 2: blue or gold text from here; 3: white again */
+static int  s_notices, s_notice_frames;
+
+void f1menu_notice(const char *text)
+{
+    if (s_notices < NOTICES)
+        snprintf(s_notice[s_notices++], sizeof s_notice[0], "%s", text);
+}
+
+bool f1menu_noticing(void) { return s_notices > 0; }
+
+static uint16_t class_pal(int k)
+{
+    return k == RANDO_PROGRESSION ? OV_PAL_GOLD : k == RANDO_USEFUL ? OV_PAL_BLUE : OV_PAL_TEXT;
 }
 
 static bool draw_toast(void)
 {
-    if (s_toast.frames <= 0)
+    char text[40] = "";
+    if (s_toast.frames > 0) {
+        s_toast.frames--;
+        s_notice_frames = 0;   /* the notice it covers gets its full time after it */
+        snprintf(text, sizeof text, "%s", s_toast.text);
+    } else if (s_notices) {
+        memcpy(text, s_notice[0], sizeof text);
+        if (++s_notice_frames >= NOTICE_FRAMES) {
+            s_notice_frames = 0;
+            s_notices--;
+            memmove(s_notice[0], s_notice[1], sizeof s_notice - sizeof s_notice[0]);
+        }
+    } else {
         return false;
-    s_toast.frames--;
-    int w = (int)strlen(s_toast.text) + 4;
-    ov_window(1, 0, w, 4);
-    ov_text(3, 2, s_toast.text, OV_PAL_TEXT);
+    }
+    int n = 0;
+    for (const char *p = text; *p; p++)
+        n += *p > 3;
+    ov_window(1, 0, n + 4, 4);
+    uint16_t pal = OV_PAL_TEXT;
+    int x = 3;
+    for (const char *p = text; *p; p++)
+        if (*p <= 3)
+            pal = class_pal(*p % 3);
+        else
+            x = ov_text(x, 2, (char[2]){ *p, 0 }, pal);
     return true;
 }
 
-/* The item info box (QoL): two lines on the item under the game's cursor,
+/* The info box (QoL): up to four lines on the item or technique under the game's cursor,
  * at the bottom of the screen, or the top when the list is low. */
 static bool draw_item_info(void)
 {
@@ -1738,12 +2411,47 @@ static bool draw_item_info(void)
     int y;
     if (!Tweaks_HoveredItem(&item, &y))
         return false;
-    char l1[40], l2[40];
-    Tweaks_ItemInfo(item, l1, l2, 37);   /* 36 characters a line */
+    char l[ITEM_INFO_LINES][ITEM_INFO_LEN] = { "" };
+    if (Rando_IsKeyItem(item)) {
+        for (int i = 0; i < RANDO_KEY_ITEMS; i++)
+            if (Rando_KeyItem(i) == (item & 0xFF0))
+                snprintf(l[0], sizeof l[0], "%s", key_help(i));
+    } else if (!Rando_ContentsInfo(item, l[0], l[1], ITEM_INFO_LEN)) {
+        Tweaks_ItemInfo(item, l);
+    }
     ov_window(0, y, 40, 6);
-    ov_text(2, y + 2, l1, OV_PAL_TEXT);
-    ov_text(2, y + 4, l2, OV_PAL_TEXT);
+    if (l[2][0]) {   /* more than two: a line on every row */
+        for (int i = 0; i < ITEM_INFO_LINES; i++)
+            ov_line(2, y + 1 + i, l[i], OV_PAL_TEXT);
+    } else {
+        ov_text(2, y + 2, l[0], OV_PAL_TEXT);
+        ov_text(2, y + 4, l[1], OV_PAL_TEXT);
+    }
     return true;
+}
+
+#define FACE_X (WIN_X + WIN_W - FACE_W)
+static int face_at_cursor(void)
+{
+    const Page *p = cur_page();
+    const Item *it = faces_shown() && p->count ? &p->items[*cur_sel()] : NULL;
+    return !it ? NOBODY : it->action_arg == choose_place ? Roster_InSlot(it->bind) :
+           it->action_arg == take_place ? it->bind : NOBODY;
+}
+
+static void draw_face(uint32_t *pixels, int person)
+{
+    static int      s_who = NOBODY;
+    static uint8_t  s_face[64 * 64];
+    static uint16_t s_colours[16];
+    if (person != s_who && !Roster_Portrait(person, s_face, s_colours))
+        return;
+    s_who = person;
+    uint32_t *out = pixels + (PAGE_Y + 1) * 8 * 320 + (FACE_X + 1) * 8;
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++)
+            if (s_face[y * 64 + x])
+                out[y * 320 + x] = vdp_color_to_argb(s_colours[s_face[y * 64 + x]]);
 }
 
 void f1menu_render(uint32_t *pixels)
@@ -1769,7 +2477,10 @@ void f1menu_render(uint32_t *pixels)
     /* Entries. */
     int rows = page_rows();
     int h = rows * 2 + 2;
-    ov_window(WIN_X, PAGE_Y, WIN_W, h);
+    ov_window(WIN_X, PAGE_Y, win_w(), h);
+    int face = face_at_cursor();
+    if (face != NOBODY)
+        ov_window(FACE_X, PAGE_Y, FACE_W, FACE_W);
     int scroll = m.scroll[m.depth];
     for (int i = 0; i < rows && scroll + i < p->count; i++) {
         const Item *it = &p->items[scroll + i];
@@ -1778,15 +2489,16 @@ void f1menu_render(uint32_t *pixels)
             ov_text(WIN_X + 1, row, it->label, OV_PAL_HEADER);
             continue;
         }
-        uint16_t pal = item_enabled(it) ? OV_PAL_TEXT : OV_PAL_GREY;
-        ov_text(WIN_X + 2, row, it->label, pal);
+        uint16_t pal = item_enabled(it) && !(it->grey && it->grey(it->bind)) ? OV_PAL_TEXT : OV_PAL_GREY;
+        bool grey = pal == OV_PAL_GREY;
+        ov_text(WIN_X + 2, row, it->label, grey || !it->label_class ? pal : class_pal(it->label_class(it->bind)));
         if (it == m.capture)
             ov_text(value_end() - 3, row, "...", OV_PAL_CURSOR);
         else
-            draw_value(row, it, pal);
+            draw_value(row, it, grey || !it->value_class ? pal : class_pal(it->value_class(it->bind)));
         /* The blinking cursor: on for 8 frames, off for 8. */
         if (scroll + i == *cur_sel() && ((m.blink & 8) == 0 || m.capture) && !m.closing)
-            ov_set_pal(WIN_X + 1, row, WIN_W - 2, OV_PAL_CURSOR);
+            ov_set_pal(WIN_X + 1, row, win_w() - 2, OV_PAL_CURSOR);
     }
     if (p->count == 0)
         ov_text(WIN_X + 2, PAGE_Y + 2, "Nothing here yet.", OV_PAL_GREY);
@@ -1829,11 +2541,15 @@ void f1menu_render(uint32_t *pixels)
     if (k < 0)
         k = 0;
     ov_reveal(tx, 0, tw, 4, k);
-    ov_reveal(WIN_X, PAGE_Y, WIN_W, h, k);
+    ov_reveal(WIN_X, PAGE_Y, win_w(), h, k);
+    if (face != NOBODY)
+        ov_reveal(FACE_X, PAGE_Y, FACE_W, FACE_W, k);
     ov_reveal(1, 22, 38, 6, k);
     if (goal)
         ov_reveal(WIN_X, goal_y, WIN_W, objective_h(goal_y), k);
     if (m.closing && m.close_anim > WIN_W / 2)
         return;
     ov_render(pixels);
+    if (face != NOBODY && k >= FACE_W / 2)
+        draw_face(pixels, face);
 }

@@ -13,6 +13,8 @@
  * leaves the menu.
  */
 #include "game.h"
+#include "rando.h"
+#include "roster.h"
 #include "ui/settings.h"
 #include "window.h"
 #include "input.h"
@@ -478,12 +480,13 @@ static void items_restart(void)
 
 static void items_list(void)   /* MenuItem_Inventory */
 {
-    {   /* the port's item info box: the list fills the left side, top
-         * window first, so the box goes on the other half */
+    {   /* the port's item info box: the list fills the top left window,
+         * then the bottom left and the top right one, and the box goes on
+         * the other half */
         int on = ram_u8(MV_SUB_SEL);
         uint32_t inv = RAM_CHAR_INVENTORY_LIST + (uint32_t)ram_u8(MV_CHOSEN) * 0x20;
         if (on < ram_u16(inv))
-            Tweaks_HoverItem(ram_u16(inv + 2 + (uint32_t)on), on / 2 >= 5 ? HOVER_TOP : HOVER_BOTTOM);
+            Tweaks_HoverItem(ram_u16(inv + 2 + (uint32_t)on), on / 2 / 5 == 1 ? HOVER_TOP : HOVER_BOTTOM);
     }
     uint8_t pad = pressed();
     if (pad & PAD_B) {
@@ -993,9 +996,12 @@ static void techs_page(void)   /* loc_9F9E */
         uint32_t e = ADDR_MenuTechTexts + i * 2;
         draw_text_entry(e + bus_read16(e));
     }
-    if (ram_u8(RAM_EVENT_FLAGS + EVENT_FLAG_ORAKIO_SWORD) && ram_u8(MV_MEMBER) == 0)
+    bool story = Rando_StoryItems();   /* the port's Randomizer: once found */
+    if ((story ? Rando_StoryFound(RANDO_MEGIDO) : ram_u8(RAM_EVENT_FLAGS + EVENT_FLAG_ORAKIO_SWORD)) &&
+        ram_u8(MV_MEMBER) == 0)
         Win_SetupText(ADDR_MenuTextMegido, FG(0x736), 0);
-    else if (ram_u8(RAM_EVENT_FLAGS + EVENT_FLAG_ANCIENT_WORD) && ram_u8(MV_MEMBER) == 1)
+    else if ((story ? Rando_StoryFound(RANDO_GRANTZ) : ram_u8(RAM_EVENT_FLAGS + EVENT_FLAG_ANCIENT_WORD)) &&
+             ram_u8(MV_MEMBER) == 1)
         Win_SetupText(ADDR_MenuTextGrantz, FG(0x0B6), 0);
 }
 
@@ -1079,9 +1085,42 @@ static void techs_restart(void)   /* loc_10A94 + loc_8834 */
     upload_plane_a();
 }
 
+/* The game's cursor goes over the four that can be cast here (0-3). With the
+ * info box (QoL) it reaches the twelve others too, to read about them: 4-15,
+ * from the ninth in the lists, then the first four. */
+#define TECHS_CAST 4
+static int tech_at(int cursor) { return (cursor + 4) & 15; }   /* in the lists' order */
+static int cursor_of(int tech) { return (tech - 4) & 15; }
+static int tech_level(int tech)
+{
+    uint32_t t = RAM_CHAR_TECHS + (uint32_t)ram_u8(MV_CHOSEN) * 0x20 + (uint32_t)tech * 2;
+    return ram_u8(t) + ram_u8(t + 1);
+}
+
 static void tech_cursor(void)   /* loc_9002 */
 {
-    ram_w16(MV_CURSOR_BASE, bus_read16(ADDR_MenuTechCursor + (uint32_t)ram_u8(MV_SUB_BLINK) * 2));
+    int c = ram_u8(MV_SUB_BLINK);
+    ram_w16(MV_CURSOR_BASE, c < TECHS_CAST ? bus_read16(ADDR_MenuTechCursor + (uint32_t)c * 2)
+                                           : (uint16_t)(bus_read16(ADDR_MenuTechPos + (uint32_t)tech_at(c) * 2) - 0x10A));
+}
+
+/* Where the D-pad takes the cursor among all sixteen: round its column, or
+ * across to the other, past what the member hasn't learned. */
+static int next_tech(int c, uint8_t pad)
+{
+    int t = tech_at(c);
+    if (pad & (PAD_LEFT | PAD_RIGHT)) {
+        for (int i = 0; i < 8; i++) {   /* the nearest across, downwards */
+            int to = ((t ^ 8) & 8) | ((t + i) & 7);
+            if (tech_level(to))
+                return cursor_of(to);
+        }
+        return c;
+    }
+    do
+        t = (t & 8) | ((t + ((pad & PAD_UP) ? 7 : 1)) & 7);
+    while (!tech_level(t) && t != tech_at(c));
+    return cursor_of(t);
 }
 
 static void techs_pick_caster(void)   /* loc_8F02 */
@@ -1108,6 +1147,11 @@ static void techs_pick_caster(void)   /* loc_8F02 */
 
 static void techs_pick_tech(void)   /* loc_8F72 */
 {
+    {   /* the port's info box, over the other techniques */
+        int t = tech_at(ram_u8(MV_SUB_BLINK));
+        if (tech_level(t))
+            Tweaks_HoverTech(ram_u8(MV_CHOSEN), (uint8_t)(t * 2), t & 4 ? HOVER_TOP : HOVER_BOTTOM);
+    }
     uint8_t pad = pressed();
     if (pad & PAD_B) {
         PlaySelectionSound();
@@ -1115,15 +1159,17 @@ static void techs_pick_tech(void)   /* loc_8F72 */
         return;
     }
     if (pad & (PAD_A | PAD_C)) {
+        if (ram_u8(MV_SUB_BLINK) >= TECHS_CAST)
+            return;   /* only in battle */
         PlaySelectionSound();
         set_sub(0x10);
         return;
     }
-    if (pad & (PAD_UP | PAD_DOWN)) {
+    if (pad & (g_settings.qol_item_info ? PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT : PAD_UP | PAD_DOWN)) {
         tech_cursor();
         highlight(0, HL_OFF);
         int c = ram_u8(MV_SUB_BLINK) + ((pad & PAD_UP) ? -1 : 1);
-        ram_w8(MV_SUB_BLINK, (uint8_t)(c & 3));
+        ram_w8(MV_SUB_BLINK, (uint8_t)(g_settings.qol_item_info ? next_tech(ram_u8(MV_SUB_BLINK), pad) : c & 3));
         ram_w8(MV_SUB_SEL, 0);
         tech_cursor();
         highlight(0, HL_ON);
@@ -1581,7 +1627,7 @@ static void equip_pick_hand(void)   /* loc_9B04 */
     int hand = ram_u8(MV_SUB_SEL);   /* 0 right, 2 left */
     if (pad & (PAD_A | PAD_C)) {
         PlaySelectionSound();
-        highlight_wide(hand + 3, HL_OFF);
+        highlight_wide(hand * 2 + 3, HL_OFF);
         int sel = ram_u8(MV_ITEM);
         uint32_t slot = member_items() + 2 + (uint32_t)(sel * 2 + ram_u16(MV_PAGE) * 5 + s_scroll * 2);
         unequip_slot(SLOT_R_HAND + hand);
@@ -1593,7 +1639,7 @@ static void equip_pick_hand(void)   /* loc_9B04 */
         return;
     }
     if (pad & (PAD_UP | PAD_DOWN)) {
-        highlight_wide(hand + 3, HL_OFF);
+        highlight_wide(hand * 2 + 3, HL_OFF);
         ram_w8(MV_SUB_SEL, (uint8_t)(hand ^ 2));
     } else {
         uint8_t b = (uint8_t)((ram_u8(MV_SUB_BLINK) + 1) & 7);
@@ -1601,7 +1647,7 @@ static void equip_pick_hand(void)   /* loc_9B04 */
         if (b)
             return;
     }
-    highlight_wide(ram_u8(MV_SUB_SEL) + 3, HL_TOGGLE);
+    highlight_wide(ram_u8(MV_SUB_SEL) * 2 + 3, HL_TOGGLE);
     upload_plane_a();
 }
 
@@ -1818,6 +1864,7 @@ void MainGame_Menu(void)
     UploadCameraScroll();
     ClearSprites();
     ProcessSceneData();
+    Roster_LoadFaces();   /* the port: guests from other eras */
     ClearMapLayouts();
     draw_menu_windows();
     QueueMapLayoutsToVRAM();

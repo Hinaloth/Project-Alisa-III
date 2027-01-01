@@ -7,6 +7,7 @@
  * same 128 bytes hold the character's map object and their stats.
  */
 #include "game.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 /* Character slot fields (ps3.constants.asm). */
@@ -83,11 +84,22 @@ static uint32_t init_char(StatsInit *s, uint32_t src)
     uint32_t inv = RAM_CHAR_INVENTORY + (uint32_t)(s->slot << 4);
     uint16_t bytes = bus_read16(src);
     src += 2;
+    const uint32_t end = src + bytes;
+    if (Rando_OneParty()) {   /* the Randomizer: nobody brings anything along */
+        src = end;
+        bytes = 0;
+    }
+    for (uint32_t a = src; a < end; a += 2)   /* and before, key items have to be found */
+        if (Rando_IsKeyItem(bus_read16(a) & 0xFF0))
+            bytes = (uint16_t)(bytes - 2);
     ram_w16(inv, bytes);
-    for (uint16_t n = bytes; n != 0; n = (uint16_t)(n - 2)) {
-        uint16_t item = bus_read16(src);
+    for (uint16_t n = bytes; src < end;) {
+        uint16_t item = Rando_StartingItem(bus_read16(src));
         src += 2;
+        if (Rando_IsKeyItem(item & 0xFF0))
+            continue;
         ram_w16(inv + n, item);
+        n = (uint16_t)(n - 2);
         uint32_t info = ADDR_InventoryData + (item & 0xFF0);
         uint8_t atk = bus_read8(info + 8), def = bus_read8(info + 9), spd = bus_read8(info + 10);
         ram_w16(a + 0x5C, (uint16_t)(ram_u16(a + 0x5C) + atk));
@@ -102,6 +114,29 @@ static uint32_t init_char(StatsInit *s, uint32_t src)
     for (int i = 0; i < 32; i += 4, src += 4)
         ram_w32(techs + (uint32_t)i, bus_read32(src));
     return src;
+}
+
+/* The port: one person as they start, into party slot `slot`: `who` is the
+ * place they have in generation `gen`. */
+static uint32_t person_data(int gen, int who)
+{
+    uint32_t src = ADDR_CharInitStatsDataOffset + (uint32_t)gen * 6 + (who < 3 ? 0u : (uint32_t)(who - 2) * 2);
+    src += bus_read16(src);
+    if (who == 1 || who == 2)
+        src = ADDR_MieuInitStatsData;
+    if (who == 2) {   /* Wren's follow Mieu's: past her items and techniques */
+        src += 20;
+        src += bus_read16(src - 2) + 32u;
+    }
+    return src;
+}
+
+uint8_t PersonClass(int gen, int who) { return bus_read8(person_data(gen, who)); }
+
+void InitPerson(int gen, int who, int slot)
+{
+    StatsInit s = { RAM_CHAR_STATS + (uint32_t)slot * 0x80, ADDR_CharSpritePtrs + (uint32_t)slot * 6, slot * 2 };
+    init_char(&s, person_data(gen, who));
 }
 
 static void next_slot(StatsInit *s)
@@ -166,7 +201,8 @@ void InitCharStats(void)
         offsets += 2;
         next_slot(&s);
     }
-    remove_unique_items();
+    if (!Rando_Eras())
+        remove_unique_items();
 }
 
 /* loc_2DAE */

@@ -13,6 +13,7 @@
  *   byte  parameter (stored at $2E)
  */
 #include "game.h"
+#include "rando.h"
 #include "tweaks.h"
 #include "rom_addresses.h"
 
@@ -150,7 +151,8 @@ void Obj_SceneTransitionsTreasure(uint32_t obj)
         ram_w16(obj + OBJ_ROUTINE, 4);
         break;
     case 4:   /* loc_26A2: open only once the chest flag is set */
-        if (ram_u8(RAM_TREASURE_CHEST_FLAGS + bus_read16(row)))
+        if (Rando_IsKeyItem(bus_read16(row + 2)) ? Rando_HasKeyItem(bus_read16(row + 2))
+                                                 : ram_u8(RAM_TREASURE_CHEST_FLAGS + bus_read16(row)))
             ram_w16(obj + OBJ_ROUTINE, 8);
         else {
             ram_w16(obj + OBJ_ROUTINE, 12);

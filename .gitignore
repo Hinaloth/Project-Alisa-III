@@ -36,3 +36,6 @@ claudecodeprompt.txt
 
 # The player's PC settings (F1 menu)
 /settings.cfg
+
+# Saved games, next to a program built here
+/save/

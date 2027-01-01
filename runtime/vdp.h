@@ -82,6 +82,24 @@ void vdp_render(uint32_t *pixels);
 /* Layer pixels, for drawing the picture another way (the port's map zoom):
  * bits 0-5 the CRAM colour (0 in the low four: transparent), bit 7 the
  * priority flag. */
+/* The port: tiles with colours of their own, past the four lines the real
+ * VDP has. Each of up to four runs of 64 tiles, in planes A, B and the
+ * window only, uses its line of g_vdp_extra_cram whatever its entry says. */
+#define VDP_EXTRA_LINES 4
+#define VDP_EXTRA_TILES 64
+extern uint16_t g_vdp_extra_cram[VDP_EXTRA_LINES * 16];
+void vdp_extra_lines(int first_tile, uint8_t lines /* a bit for each run */);
+
+/* The port: text in two more colours. A letter (tiles 0 to $7F, the font's) in
+ * front with a flip bit set isn't flipped: in the first palette line its
+ * colour 1 is one of these instead, and in the others (the cursor's, what is
+ * worn) it is drawn as usual. Off unless asked for. */
+#define VDP_TEXT_BLUE 0x0800
+#define VDP_TEXT_GOLD 0x1000
+#define VDP_ARGB_BLUE 0xFF78B4FFu
+#define VDP_ARGB_GOLD 0xFFFFCC3Cu
+void vdp_text_colours(bool on);
+
 #define VDP_PIX_PRIO      0x80
 #define VDP_PIX_COLOR(p)  ((p) & 0x3F)
 #define VDP_PIX_OPAQUE(p) (((p) & 0x0F) != 0)

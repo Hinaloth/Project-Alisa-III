@@ -7,6 +7,7 @@
  * and, when met, starts a cutscene and moves the pointer to the next event.
  */
 #include "game.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 #define EVENT_FLAG_RHYS_GENERATION 0x18
@@ -31,6 +32,12 @@ void ProcessGameEvents(void)
         InitGameEvents();
         return;
     }
+    if (Rando_Eras())   /* Aero Parts bring every hero to the shuttles, at any point of the story */
+        Shuttle_CheckRequest(RAM_OBJ_GAME_EVENT);
+    /* Skyhaven can be got to early too, and only the third generation's
+     * events look at whether its weapons have been worked on. */
+    if (Rando_Weapons() && ram_u16(RAM_GENERATION_INDEX) < 3 && ram_u8(RAM_EVENT_FLAGS + 0xE7))
+        ConvertLegendWeapons();
     call_routine(ram_u32(RAM_OBJ_GAME_EVENT + OBJ_UPDATE_ADDR), RAM_OBJ_GAME_EVENT);
 }
 
@@ -230,6 +237,12 @@ void Event_LyleLeaves(uint32_t ev)
 {
     if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_3, 1))
         return;
+    if (Rando_People()) {   /* the port: he isn't who walks in slot 3 */
+        spawn(ADDR_Obj_ShusoranLyle);
+        spawn(ADDR_Obj_ShusoranGuard);
+        ram_w32(ev + OBJ_UPDATE_ADDR, ADDR_Event_WaitLyleFight);
+        return;
+    }
     ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) - 1));
     ram_w16(RAM_CHAR_STATS + 3 * 0x80, 0);
     uint16_t lyle = ram_u16(RAM_CHAR_STATS_INDEXES + 6);
@@ -259,14 +272,18 @@ void Event_AfterLyleFight(uint32_t ev)
     if (ram_btst(RAM_BATTLE_FLAGS, 0))
         return;
     ram_w32(ev + OBJ_UPDATE_ADDR, ADDR_Event_RhysChooseBride);
-    ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
-    ram_w16(RAM_CHAR_STATS + 3 * 0x80, 0xC000);
+    if (!Rando_People()) {
+        ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
+        ram_w16(RAM_CHAR_STATS + 3 * 0x80, 0xC000);
+    }
     ram_bclr(RAM_GLOBAL_STATUS_FLAGS, 1);
 }
 
 /* loc_AEE: whom Rhys marries picks the next generation. */
 void Event_RhysChooseBride(uint32_t ev)
 {
+    if (Rando_Eras())
+        return;   /* the wedding doesn't end his generation */
     if (ram_u8(RAM_EVENT_FLAGS + EVENT_FLAG_MAIA_WEDDING)) {
         ram_w32(ev + OBJ_UPDATE_ADDR, bus_read32(ADDR_GenStartingEventPtrs + 1 * 4));   /* Ayn */
         ram_w16(RAM_GENERATION_INDEX_SAVED, 1);
@@ -346,6 +363,10 @@ static void shuttle_requests(uint32_t ev)
 /* A wedding picks the next generation (the bride screen sets the flag). */
 static void wait_for_wedding(uint32_t ev, uint8_t first_bride, uint8_t second_bride, int first_gen)
 {
+    if (Rando_Eras()) {   /* the generation goes on after it */
+        shuttle_requests(ev);
+        return;
+    }
     if (ev_flag(first_bride)) {
         ram_w32(ev + OBJ_UPDATE_ADDR, bus_read32(ADDR_GenStartingEventPtrs + (uint32_t)first_gen * 4));
         ram_w16(RAM_GENERATION_INDEX_SAVED, (uint16_t)first_gen);

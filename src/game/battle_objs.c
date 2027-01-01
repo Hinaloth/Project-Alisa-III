@@ -1637,9 +1637,9 @@ typedef struct {
 static const TechObject k_tech_objects[] = {
     { 0x184EE, { T_AT_TARGET_FROM_ACTOR, RUN5(T_FRAME_FOI), T_AT_TARGET,
                  RUN5(T_FRAME), T_FRAME, T_FRAME, T_END } },                       /* Obj_Foi */
-    { 0x18536, { T_AT_TARGET, RUN5(T_FRAME), RUN5(T_FRAME), T_FRAME, T_FRAME, T_FRAME, T_END } },   /* Obj_Zan */
+    { 0x18536, { T_AT_TARGET, RUN5(T_FRAME), RUN5(T_FRAME), T_FRAME, T_FRAME, T_END } },   /* Obj_Zan */
     { 0x1857A, { T_AT_TARGET, RUN5(T_FRAME), T_END } },                            /* Obj_Res */
-    { 0x185A2, { T_AT_TARGET, RUN5(T_FRAME), RUN5(T_FRAME), T_END } },             /* Obj_Fanbi */
+    { 0x185A2, { T_AT_TARGET, RUN5(T_FRAME), T_FRAME, T_FRAME, T_FRAME, T_FRAME, T_END } },           /* Obj_Fanbi */
     { 0x185DA, { T_AT_ACTOR, RUN5(T_FRAME), T_END } },                             /* Obj_Ner */
     { 0x18602, { T_AT_PARTY, RUN5(T_FRAME), T_END } },                             /* Obj_Rimit */
     { 0x1862A, { T_AT_ACTOR, RUN5(T_FRAME), T_AT_TARGET, RUN5(T_FRAME), T_END } }, /* Obj_Nasak */
@@ -1749,5 +1749,6 @@ void Obj_Technique(uint32_t o)
         c = 3;
     }
     ram_w8(o + OBJ_FRAME_COUNTER, c);
-    Obj_LoadSpriteInFront(o);
+    if (bus_read32(maps))   /* the tables have empty places; drawing one would wreck the memory */
+        Obj_LoadSpriteInFront(o);
 }

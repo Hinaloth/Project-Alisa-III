@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "rando.h"
 #include "tweaks.h"
 
 /* ---- what the game remembers ------------------------------------------- */
@@ -33,10 +34,16 @@
 #define SLOTS       7      /* party slots of $80 in RAM_CHAR_STATS */
 #define SLOT_NAME   0x27   /* the name in a slot ($C0A7 - $C080) */
 
-static bool has_item(uint8_t item) { return Tweaks_PartyHasItem(item); }
+/* With the Randomizer's key items: also once its original place is empty. */
+static bool has_item(uint8_t item)
+{
+    return Rando_KeyItems() ? Rando_KeyStepDone((uint16_t)(item << 4)) : Tweaks_PartyHasItem(item);
+}
 
 static bool in_party(const char *name)
 {
+    if (Rando_People())
+        return Rando_Met(name);
     size_t n = strlen(name);
     for (uint32_t s = 0; s < SLOTS; s++) {
         uint32_t slot = RAM_CHAR_STATS + s * 0x80;
@@ -138,9 +145,15 @@ static bool g3_pendant(void)   { return has_item(ITEM_LAYA_PENDANT); }
 static bool g3_kara(void)      { return in_party("Kara") || FLAG(0x88) || FLAG(0xA8); }
 static bool g3_aero(void)      { return has_item(ITEM_AERO_PARTS); }
 static bool g3_laya_aron(void) { return in_party("Laya"); }
-static bool g3_orakio(void)    { return FLAG(0xE3); }   /* OrakioSword */
-static bool g3_miun(void)      { return FLAG(0xE4); }   /* Miun */
-static bool g3_siren(void)     { return FLAG(0xE5) || FLAG(0xE9); }   /* SirenSageIsle */
+/* With the Randomizer's weapon hunt, the first of these three waits for all
+ * five weapons and the last for the word; their texts are below. */
+static bool g3_orakio(void)    { return Rando_Weapons() ? Rando_WeaponsFound() == RANDO_WEAPONS : FLAG(0xE3); }
+static bool g3_miun(void)      { return Rando_Weapons() || FLAG(0xE4); }
+static bool g3_siren(void)
+{
+    return Rando_StoryItems() ? Rando_StoryFound(RANDO_NEI) :
+           Rando_Weapons() ? FLAG(0xE6) : FLAG(0xE5) || FLAG(0xE9);
+}
 static bool g3_nei(void)       { return FLAG(0xE7); }   /* NeiWeapons */
 static bool g3_rulakir(void)   { return FLAG(0xE8); }   /* RulakirDefeated */
 static bool g3_dark(void)      { return FLAG(0xEA); }   /* DarkForce */
@@ -192,7 +205,20 @@ const char *Objective_Current(void)
     if (gen >= sizeof k_generations / sizeof k_generations[0])
         return NULL;
     for (int i = 0; i < k_generations[gen].count; i++)
-        if (!k_generations[gen].steps[i].done())
-            return k_generations[gen].steps[i].text;
+        if (!k_generations[gen].steps[i].done()) {
+            const Step *s = &k_generations[gen].steps[i];
+            if (Rando_Weapons() && s->done == g3_orakio)
+                return "Find the five legendary weapons, in any generation.";
+            if (Rando_StoryItems() && s->done == g3_siren && FLAG(0xE6))
+                return "Find the Nei word, in any generation.";
+            if (Rando_StoryItems() && s->done == g3_siren)
+                return "Find the Nei word. The elders of Sage Isle have something to give, too.";
+            if (Rando_StoryItems() && s->done == g3_dark &&
+                !(Rando_StoryFound(RANDO_MEGIDO) && Rando_StoryFound(RANDO_GRANTZ)))
+                return "Find Megido and Grantz, then face Dark Force in LaShute's dungeon.";
+            if (Rando_Weapons() && s->done == g3_siren)
+                return "Sail to Sage Isle and learn the lost word from its elders.";
+            return s->text;
+        }
     return "The quest is done.";
 }

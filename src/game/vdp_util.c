@@ -123,6 +123,7 @@ void UpdateCRAM(void)
 {
     for (int i = 0; i < VDP_CRAM_COLORS; i++)
         vdp_set_color(i, ram_u16(RAM_PALETTE_TABLE_BUFFER + i * 2));
+    GuestColours_Upload();
 }
 
 void LoadDataInVRAMWithOffset(uint32_t src, uint16_t vram_addr, int bytes)

@@ -38,7 +38,7 @@ SetupLogging=yes
 
 [Messages]
 WelcomeLabel2=This will compile [name/ver] on your computer from your own copy of Phantasy Star III (Mega Drive / Genesis, USA/Europe release).%n%nYou need its ROM file (.bin, .md, .gen or .smd). Nothing is downloaded.
-FinishedLabel=Setup has installed [name] on your computer.%n%nThe program contains your ROM, so never share it. Your saves and settings are kept in the game's folder, and stay if you update or uninstall.
+FinishedLabel=Setup has installed [name] on your computer.%n%nThe program contains your ROM, so never share it. Your saves are kept in the game's folder, and stay if you update or uninstall.
 
 [Files]
 ; Only unpacked to the temporary folder, by PrepareToInstall
@@ -57,6 +57,10 @@ Name: desktopicon; Description: "Add a shortcut on the desktop"
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\alisa3.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\{#Name}"; Filename: "{app}\alisa3.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[UninstallDelete]
+; Written by the game: the F1 menu settings. Saved games stay.
+Type: files; Name: "{app}\settings.cfg"
 
 [Run]
 Filename: "{app}\alisa3.exe"; Description: "Play now"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
@@ -141,7 +145,8 @@ end;
 
 function CanImportSave: Boolean;
 begin
-  Result := FileExists(SaveFile('')) and not FileExists(AddBackslash(WizardDirValue) + 'alisa3.srm');
+  Result := FileExists(SaveFile('')) and not FileExists(AddBackslash(WizardDirValue) + 'alisa3.srm')
+    and not DirExists(AddBackslash(WizardDirValue) + 'save');
 end;
 
 function ImportSave: Boolean;

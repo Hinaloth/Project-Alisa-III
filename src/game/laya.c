@@ -10,7 +10,10 @@
  * palace in Aridia, where Laya herself waits.
  */
 #include "game.h"
+#include "rando.h"
 #include "rom_addresses.h"
+
+#define ITEM_LAYA_PNDT 0xAC0
 
 #define RAM_PALACE_WORLD   0xFFFFD142u   /* byte; $D143 is the palace number */
 #define RAM_PALACE_NEXT    0xFFFFD140u
@@ -60,7 +63,8 @@ void Obj_LayaPalaceTransition(uint32_t obj)
         if (ram_u8(RAM_PALACE_WORLD) != HIDDEN_PALACE && at_inner_door()) {
             ram_w16(obj + OBJ_ROUTINE, 0);
             ram_bset(0xFFFFD008u, 3);   /* script */
-            if (!ram_u8(RAM_TREASURE_CHEST_FLAGS + CHEST_LAYA_PENDANT)) {
+            if (Rando_KeyItems() ? !Rando_HasKeyItem(ITEM_LAYA_PNDT)   /* the port */
+                                 : !ram_u8(RAM_TREASURE_CHEST_FLAGS + CHEST_LAYA_PENDANT)) {
                 ram_w16(RAM_SCRIPT_OFFSET, (uint16_t)(0x02875A - ADDR_GameScript));
                 return;
             }
@@ -111,7 +115,7 @@ void Obj_Laya(uint32_t obj)
     case 0x00: {
         uint16_t gen = ram_u16(RAM_GENERATION_INDEX);
         if (ram_u8(RAM_PALACE_WORLD) != HIDDEN_PALACE || ram_u8(RAM_EVENT_FLAGS + EVENT_LAYA_JOINED) ||
-            gen == GEN_ADAN) {
+            gen == GEN_ADAN || (Rando_Eras() && gen < GEN_NIAL)) {   /* the port: she joins nobody sooner */
             ram_w16(obj, 0);
             return;
         }
@@ -166,7 +170,8 @@ void Obj_Laya(uint32_t obj)
         }
         if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_3, 5) && Obj_CheckTalkedTo(obj)) {
             ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, 1);
-            ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
+            Rando_StoryMembers(1);
+            Rando_Meet(ram_u8(obj + 0x37));
             ram_w16(obj + OBJ_ROUTINE, 0x14);
         }
         laya_draw(obj, true);
@@ -177,6 +182,7 @@ void Obj_Laya(uint32_t obj)
             return;
         }
         ram_w8(RAM_EVENT_FLAGS + EVENT_LAYA_JOINED, 0xFF);
+        Rando_Joined("Laya's", true);
         ram_w8(RAM_TREASURE_CHEST_FLAGS + 0x5D, 0xFF);
         ram_w16(obj, 0);
         return;

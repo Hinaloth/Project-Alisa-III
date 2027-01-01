@@ -56,6 +56,15 @@ void ClearPlaneA(void);
 void ClearPlaneB(void);
 void ClearWindowPlane(void);
 void UpdateCRAM(void);
+/* The port: colours for guests' faces in the menu (palette.c). */
+void GuestColours_Clear(void);
+void GuestColours_Set(int line, uint32_t src, int first_tile);   /* 16 colours in the ROM */
+void GuestColours_Fade(bool in);
+void GuestColours_Upload(void);
+/* For a scene where the party slot holds another: copies a frame (the $180
+ * bytes at `art` of a slot's walking sprites) of the generation's own to
+ * VRAM and returns how many tiles after the slot's it is; 0: not done. */
+uint16_t LoadNativeWalker(uint32_t art, uint16_t slot_tile);
 
 /* Writes `bytes` bytes from the 68000 bus at `src` to VRAM (LoadDataInVRAMWithOffset). */
 void LoadDataInVRAMWithOffset(uint32_t src, uint16_t vram_addr, int bytes);
@@ -134,6 +143,8 @@ void FadeToWhite(void);            /* ProcessFadeIn in the disasm, battle.c */
 void FadeFromWhite(void);          /* loc_81BE, battle.c */
 void RunScriptKeepingCamera(void); /* loc_18C1A, gameover.c */
 int  FindInventoryRoom(void);       /* obj_chest.c */
+#define SCRIPT_NONE 0xFFFFu   /* as the script offset: nothing to say (the port) */
+bool TakeFoundItem(uint16_t found);      /* as a chest's contents */
 void AddItemTo(int member, uint16_t item);                /* obj_map.c, loc_740A */
 void Obj_SpritePosOnScreenTest(uint32_t obj);   /* obj_map.c */
 /* Within the margins of the normal 320x224 view (the port's map zoom
@@ -156,6 +167,7 @@ void FontAddShadow(void);          /* loc_733E */
 /* ---- save RAM (save.c) ------------------------------------------------- */
 /* Files 0-6 (the game has two; the port adds five), each with a backup. */
 #define SAVE_FILES 7
+#define SAVE_AUTO  7   /* the auto-save, after them (QoL) */
 /* Where a file's slot starts on the bus; its saved bytes are at +$28 (the
  * leader's name, 8 bytes), +$7A (level), +$F00 (the window variables, so
  * +$F30 the scene to go back to), each byte 2 bus addresses apart. */
@@ -163,12 +175,30 @@ uint32_t SaveFileAddress(int file);
 bool SaveSlotHeaderValid(int file);       /* loc_14984 */
 bool SaveSlotChecksumValid(int file);     /* loc_149B6 */
 void SaveSlotRestoreBackup(int file);     /* loc_149F2 */
-void SaveSlotInvalidate(int file);
+void SaveSlotInvalidate(int file);        /* erased */
+void SaveSlotSetAside(int file);          /* neither it nor its backup can be read */
 /* loc_149E6: copies count+1 bytes from SRAM (odd bytes) to RAM. */
 void SaveReadBytes(uint32_t sram, uint32_t ram, int count);
 /* loc_148FA: restores the game from a file; 0, or 4/8 if invalid. */
 int  SaveSlotLoad(int file);
 void SaveSlotSave(int file);             /* loc_1488C */
+/* What a saved game holds, to and from an image in memory (the Randomizer's
+ * eras), and the end of a load: the party stands where it was. */
+#define SAVE_IMAGE 0x800
+void SaveCapture(uint8_t *image);
+void SaveRestore(const uint8_t *image);
+void SaveLoadedParty(void);
+void EnterRestoredGame(void);           /* screen_gamesel.c */
+void StartGeneration(uint16_t gen);     /* marriage.c */
+void InitPerson(int gen, int who, int slot);          /* party.c */
+bool LevelUpMember(unsigned who);                     /* battle.c */
+uint8_t PersonClass(int gen, int who);                /* the bit items name who can use them by */
+void LoadCharacterArt(int gen, int from, int to);   /* scene.c */
+void LoadCharacterFace(int gen, int from, int to);
+/* The same face as a 64x64 picture of colour numbers, and its 16 colours as
+ * the Mega Drive has them. Touches nothing of the game's. */
+bool CharacterPortrait(int gen, int slot, uint8_t pixels[64 * 64], uint16_t colours[16]);
+void ConvertLegendWeapons(void);        /* events_gen3.c */
 /* The port's file list window (screen_gamesel.c), for the game select and
  * inns: its attributes, and the window built in `buffer` (1216 bytes). */
 #define FILE_LIST_BYTES (38 * 2 * (SAVE_FILES * 2 + 2))

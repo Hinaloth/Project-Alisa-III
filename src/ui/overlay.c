@@ -13,7 +13,7 @@
 #define ROM_PAL_GAMESEL_1 0x039D10u   /* the line with the pink cursor colour */
 
 static uint8_t  s_tiles[256][64];      /* colour index per pixel */
-static uint32_t s_pal[4][16];
+static uint32_t s_pal[6][16];
 static uint16_t s_cells[OV_ROWS][OV_COLS];
 
 static uint16_t rom16(uint32_t a)
@@ -53,12 +53,14 @@ void ov_init(void)
         s_pal[0][i] = vdp_color_to_argb(c0);
         s_pal[1][i] = vdp_color_to_argb(rom16(ROM_PAL_GAMESEL_1 + (uint32_t)i * 2));
         s_pal[2][i] = s_pal[0][i];
-        s_pal[3][i] = s_pal[0][i];
+        s_pal[3][i] = s_pal[4][i] = s_pal[5][i] = s_pal[0][i];
     }
     /* Grey text and headers reuse colours of the same palette: its grey
      * (index 6) and its light blue (index 8). */
     s_pal[2][1] = s_pal[0][6];
     s_pal[3][1] = s_pal[0][8];
+    s_pal[4][1] = VDP_ARGB_BLUE;
+    s_pal[5][1] = VDP_ARGB_GOLD;
     ov_clear();
 }
 
@@ -104,6 +106,13 @@ void ov_window(int col, int row, int w, int h)
     }
 }
 
+/* Like ov_text, without blanking the row above: for lines on every row. */
+void ov_line(int col, int row, const char *s, uint16_t pal)
+{
+    for (; *s; s++, col++)
+        ov_put(col, row, (uint16_t)(pal | (*s != ' ' && ov_has_char(*s) ? (uint8_t)*s : OV_TILE_BLANK)));
+}
+
 int ov_text(int col, int row, const char *s, uint16_t pal)
 {
     for (; *s; s++, col++) {
@@ -121,7 +130,7 @@ void ov_set_pal(int col, int row, int n, uint16_t pal)
     for (int i = 0; i < n; i++) {
         uint16_t v = ov_get(col + i, row);
         if (v)
-            ov_put(col + i, row, (uint16_t)((v & 0x9FFF) | pal));
+            ov_put(col + i, row, (uint16_t)((v & 0x1FFF) | pal));
     }
 }
 
@@ -149,7 +158,7 @@ void ov_render(uint32_t *pixels)
             if (!v)
                 continue;
             const uint8_t *t = s_tiles[v & 0xFF];
-            const uint32_t *pal = s_pal[(v >> 13) & 3];
+            const uint32_t *pal = s_pal[v >> 13];
             bool hf = v & 0x0800, vf = v & 0x1000;
             for (int y = 0; y < 8; y++) {
                 uint32_t *out = pixels + (r * 8 + y) * 320 + c * 8;

@@ -265,8 +265,10 @@ uint32_t vdp_color_to_argb(uint16_t c)
 /* One line of a layer: colour index (0..63, 0 in a palette = transparent)
  * plus priority in bit 7. */
 #define PIX_PRIO 0x80
-#define PIX_COLOR(p) ((p) & 0x3F)
-#define PIX_OPAQUE(p) (((p) & 0x0F) != 0)
+#define PIX_COLOR(p) ((p) & 0x7F)   /* 64 on: g_vdp_extra_cram */
+#define PIX_OPAQUE(p) (((p) & 0x7F) != 0)
+#define PIX_BLUE 0x40   /* colour 0 of an extra line, which no tile can give */
+#define PIX_GOLD 0x50
 
 static int plane_cells(int bits)
 {
@@ -288,6 +290,33 @@ static uint8_t tile_pixel(uint16_t entry, int px, int py)
     if (!idx)
         return 0;
     return (uint8_t)(((entry >> 13) & 3) << 4 | idx | ((entry & 0x8000) ? PIX_PRIO : 0));
+}
+
+uint16_t g_vdp_extra_cram[VDP_EXTRA_LINES * 16];
+static int     s_extra_first;
+static uint8_t s_extra_lines;
+
+void vdp_extra_lines(int first_tile, uint8_t lines)
+{
+    s_extra_first = first_tile;
+    s_extra_lines = lines;
+}
+
+static bool s_text_colours;
+void vdp_text_colours(bool on) { s_text_colours = on; }
+
+static uint8_t plane_pixel(uint16_t entry, int px, int py)
+{
+    if (s_text_colours && (entry & 0x8780) == 0x8000 && entry & (VDP_TEXT_BLUE | VDP_TEXT_GOLD)) {
+        uint8_t t = tile_pixel(entry & 0xE7FF, px, py);
+        return (t & 0x0F) != 1 || entry & 0x6000 ? t : (uint8_t)(PIX_PRIO | (entry & VDP_TEXT_GOLD ? PIX_GOLD : PIX_BLUE));
+    }
+    uint8_t p = tile_pixel(entry, px, py);
+    int run = ((entry & 0x07FF) - s_extra_first) / VDP_EXTRA_TILES;
+    if (!s_extra_lines || !p || (entry & 0x07FF) < s_extra_first || run >= VDP_EXTRA_LINES ||
+        !(s_extra_lines >> run & 1))
+        return p;
+    return (uint8_t)((p & (PIX_PRIO | 0x0F)) | 0x40 | run << 4);
 }
 
 static void draw_plane_line(uint8_t *out, int line, int width, uint16_t base,
@@ -316,7 +345,7 @@ static void draw_plane_line(uint8_t *out, int line, int width, uint16_t base,
         int px = (x - hscroll) & (pw * 8 - 1);
         int py = (line + vscroll) & (ph * 8 - 1);
         uint16_t entry = vdp_vram_read16((uint16_t)(base + ((py >> 3) * pw + (px >> 3)) * 2));
-        uint8_t p = tile_pixel(entry, px & 7, py & 7);
+        uint8_t p = plane_pixel(entry, px & 7, py & 7);
         out[x] = p ? p : (uint8_t)(entry & 0x8000 ? PIX_PRIO : 0);
     }
 }
@@ -344,7 +373,7 @@ static void draw_window_line(uint8_t *out, int line, int width)
     uint16_t base = vdp_window_base();
     for (int x = x0; x < x1; x++) {
         uint16_t entry = vdp_vram_read16((uint16_t)(base + ((line >> 3) * ww + (x >> 3)) * 2));
-        uint8_t p = tile_pixel(entry, x & 7, line & 7);
+        uint8_t p = plane_pixel(entry, x & 7, line & 7);
         out[x] = p ? p : (uint8_t)(entry & 0x8000 ? PIX_PRIO : 0);
     }
 }
@@ -400,6 +429,17 @@ static void draw_sprite_line(uint8_t *out, int line, int width)
 
 uint8_t vdp_tile_pixel(uint16_t entry, int px, int py) { return tile_pixel(entry, px, py); }
 
+/* So that coloured text fades with the rest. */
+static uint32_t no_brighter(uint32_t c, uint32_t text)
+{
+    uint32_t top = 0, out = 0xFF000000u;
+    for (int s = 0; s < 24; s += 8)
+        top = (text >> s & 0xFF) > top ? text >> s & 0xFF : top;
+    for (int s = 0; s < 24; s += 8)
+        out |= ((c >> s & 0xFF) * top / 255) << s;
+    return out;
+}
+
 void vdp_render(uint32_t *pixels)
 {
     const int display_on = g_vdp.reg[1] & 0x40;
@@ -409,9 +449,13 @@ void vdp_render(uint32_t *pixels)
         return;
     }
 
-    uint32_t palette[VDP_CRAM_COLORS];
+    uint32_t palette[VDP_CRAM_COLORS + VDP_EXTRA_LINES * 16];
     for (int i = 0; i < VDP_CRAM_COLORS; i++)
         palette[i] = vdp_color_to_argb(g_vdp.cram[i]);
+    for (int i = 0; i < VDP_EXTRA_LINES * 16; i++)
+        palette[VDP_CRAM_COLORS + i] = vdp_color_to_argb(g_vdp_extra_cram[i]);
+    palette[PIX_BLUE] = no_brighter(VDP_ARGB_BLUE, palette[1]);
+    palette[PIX_GOLD] = no_brighter(VDP_ARGB_GOLD, palette[1]);
 
     const int width = screen_width();
     const int x_off = (VDP_SCREEN_W - width) / 2;

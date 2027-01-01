@@ -14,6 +14,8 @@
  * is, in generation_index_saved.
  */
 #include "game.h"
+#include "rando.h"
+#include "roster.h"
 #include "input.h"
 #include "window.h"
 
@@ -226,7 +228,12 @@ static void start_next_generation(void)
     VDPDisableDisplay();
     VDPDisableVInterrupt();
     ClearSprites();
-    uint16_t next = ram_u16(RAM_GENERATION_INDEX_SAVED);
+    StartGeneration(ram_u16(RAM_GENERATION_INDEX_SAVED));
+}
+
+/* The rest of it, once the screen is dark. */
+void StartGeneration(uint16_t next)
+{
     ram_w16(RAM_SCENE_ID, (uint16_t)(SCENE_GENERATION_TRANSITION + next * 2));
     ProcessSceneData();
     ram_w16(RAM_GAME_SCREEN_INDEX, SCREEN_MAINGAME);
@@ -238,6 +245,7 @@ static void start_next_generation(void)
     ProcessSceneData();
     LoadMapSettings();
     InitParty();
+    Roster_LeaderArt();   /* the port */
     InitMapObjects();
     EmptySecondaryObjTable();
     LoadSceneObjects();
@@ -251,8 +259,25 @@ static void start_next_generation(void)
     ProcessFadeIn();
 }
 
+/* The Randomizer: the generation goes on where the wedding began. */
+static void back_to_the_map(uint16_t scene, uint8_t screen_x, uint8_t screen_y)
+{
+    Rando_Wedding();
+    FadeOutMusic();
+    ProcessFadeOut();
+    ram_w16(RAM_SCENE_ID_SAVED, scene);
+    ram_w16(RAM_SCENE_X_POS, ram_u16(RAM_MAP_CONTROLS + OBJ_X_POS));
+    ram_w16(RAM_SCENE_Y_POS, ram_u16(RAM_MAP_CONTROLS + OBJ_Y_POS));
+    ram_w8(RAM_SCREEN_X_POS, screen_x);
+    ram_w8(RAM_SCREEN_Y_POS, screen_y);
+    ram_bclr(0xFFFFD009u, 5);
+    ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 4);   /* the scene reloads next frame */
+}
+
 void MainGame_MarriageOptions(void)
 {
+    const uint16_t scene = ram_u16(RAM_SCENE_ID);
+    const uint8_t screen_x = ram_u8(0xFFFFD215u), screen_y = ram_u8(0xFFFFD21Bu);
     ram_w16(WV(0x02), 0);
     ram_w16(MV_BLINK, 0);
     ram_w16(RAM_GAME_GENERAL_ROUTINE, 0);
@@ -283,6 +308,10 @@ void MainGame_MarriageOptions(void)
         if (ram_u16(RAM_GAME_GENERAL_ROUTINE) & 0x8000)
             break;
         marriage_step();
+    }
+    if (Rando_Eras()) {
+        back_to_the_map(scene, screen_x, screen_y);
+        return;
     }
     start_next_generation();
 }

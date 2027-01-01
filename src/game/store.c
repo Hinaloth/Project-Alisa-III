@@ -22,7 +22,12 @@
  *   $26        pages beyond the first, * 4
  *   $28        page the sale started on, * 4 (0, 4, 8)
  */
+#include <stdio.h>
+
 #include "game.h"
+#include "ui/f1menu.h"
+#include "rando.h"
+#include "roster.h"
 #include "rom_addresses.h"
 #include "window.h"
 #include "tweaks.h"
@@ -237,6 +242,11 @@ static void st_choice_input(void)   /* loc_A8C2: B leaves the shop */
         leave();
         return;
     }
+    if (routine() == 0x1C && (pad & (PAD_A | PAD_C)) && !(sel() & 2) && Rando_SoldOut()) {   /* "Buy", in the port's Randomizer */
+        PlaySelectionSound();
+        f1menu_notice("Sold out");
+        return;
+    }
     choice_input(pad);
 }
 
@@ -302,6 +312,7 @@ static void st_buy_sell_words(void)   /* loc_ACE4 */
 
 static void st_goods(void)   /* loc_A9A2 */
 {
+    Roster_ShowShopPage(0);
     prepare(ROM_Win_ShopInventory, BUF_GOODS);
     int n = 0;
     for (; n < 5; n++) {
@@ -309,10 +320,16 @@ static void st_goods(void)   /* loc_A9A2 */
         if (item == 0xFFFF)
             break;
         uint32_t at = BUF_GOODS + 0x26 + (uint32_t)n * 0x48;
+        if (Rando_ShopCheck(n)) {   /* the port's Randomizer: something to find */
+            Win_SetupTextString(Rando_ContentsName(item), at, (uint16_t)(0x8000 | Rando_ContentsColour(item)));
+            Win_DrawNumber(at + 0x3A, Rando_ShopPrice(n), 5, 0x8000);
+            continue;
+        }
         Win_SetupText(item_name(item), at, 0x8000);
         Win_DrawNumber(at + 0x3A, bus_read16(ADDR_InventoryData + item + 4), 5, 0x8000);
     }
     ram_w16(RAM_SHOP_ITEM_COUNT, (uint16_t)n);
+    Rando_ShopSeen();
 }
 
 static void st_open_goods(void)  { Win_OpenStep(BUF_GOODS); }   /* loc_AA1A */
@@ -320,6 +337,7 @@ static void st_goods_cursor(void) { first_row_cursor(FG_LIST); } /* loc_AA26 */
 
 static void st_pick_goods(void)   /* loc_AA44 */
 {
+    bool check = Rando_ShopCheck(sel());
     if (sel() >= 0 && sel() < ram_u16(RAM_SHOP_ITEM_COUNT))   /* the port's item info box */
         Tweaks_HoverItem(ram_u16(RAM_SHOP_ITEMS + (uint32_t)sel() * 2), HOVER_SHOP);
     uint8_t pad = pressed();
@@ -332,6 +350,20 @@ static void st_pick_goods(void)   /* loc_AA44 */
     if (pad & (PAD_A | PAD_C)) {   /* loc_AAE2 */
         PlaySelectionSound();
         uint16_t item = ram_u16(RAM_SHOP_ITEMS + (uint32_t)sel() * 2);
+        if (check) {   /* for everyone: no question of whose bag */
+            if (Rando_BuyCheck(RAM_SHOP_ITEMS, sel())) {
+                char note[40];
+                snprintf(note, sizeof note, "Bought: %s", Rando_MarkedName(item));
+                f1menu_notice(note);
+                update_money();
+                set_routine(0x1A4);   /* the goods again from the start */
+            } else {
+                set_routine(0x18C);
+                next();
+            }
+            cursor_on(sel(), FG_LIST);
+            return;
+        }
         ram_w16(ST_ITEM, item);
         pick_item_data(item);
         if (ram_u16(RAM_PICKED_PRICE) > ram_u32(RAM_MONEY_OWNED))
@@ -441,17 +473,9 @@ static uint8_t equip_mark(int m)
     return gain > lose ? MARK_UP : gain < lose ? MARK_DOWN : MARK_SAME;
 }
 
-static void st_party(void)   /* loc_AD06 */
+/* The names, each with its mark. */
+static void party_names(void)
 {
-    uint8_t place = ram_u8(RAM_PICKED_ITEM + 0xE);   /* where it is worn, if at all */
-    s_wide_party = g_settings.qol_equip_marks && routine() == 0x50 &&
-                   place >= 0x04 && place <= 0x18 && (place & 3) == 0;
-    party_attrs();
-    Win_BuildFrame(party_buf());
-    next();
-    Win_SetPosition();
-    if (s_wide_party)
-        wide_under(false);
     uint16_t width = ram_u16(WV_WIDTH);
     for (uint32_t i = 0; i <= ram_u16(RAM_PARTY_MEMBERS_NUM); i++) {
         uint32_t spot = s_wide_party ? BUF_INV2 + width * (1 + 2 * i) + 2
@@ -465,6 +489,43 @@ static void st_party(void)   /* loc_AD06 */
     }
 }
 
+/* The port's Randomizer: left and right go through those on the bench. */
+static bool turn_party_page(uint8_t pad)
+{
+    int pages = Roster_ShopPages();
+    if (!(pad & (PAD_LEFT | PAD_RIGHT)) || pages < 2)
+        return false;
+    PlaySelectionSound();
+    Roster_ShowShopPage((Roster_ShopPage() + (pad & PAD_LEFT ? pages - 1 : 1)) % pages);
+    Win_BuildFrame(party_buf());
+    party_names();
+    Win_Redraw(party_buf());
+    ram_w8(WV_SELECTION, 0);
+    ram_w8(WV_TIMER, 0);
+    cursor_on(0, party_rows());
+    return true;
+}
+
+static void st_party(void)   /* loc_AD06 */
+{
+    Roster_ShowShopPage(0);
+    uint8_t place = ram_u8(RAM_PICKED_ITEM + 0xE);   /* where it is worn, if at all */
+    s_wide_party = g_settings.qol_equip_marks && routine() == 0x50 &&
+                   place >= 0x04 && place <= 0x18 && (place & 3) == 0;
+    party_attrs();
+    Win_BuildFrame(party_buf());
+    next();
+    Win_SetPosition();
+    if (s_wide_party)
+        wide_under(false);
+    party_names();
+    static bool s_told;
+    if (Roster_ShopPages() > 1 && !s_told) {
+        f1menu_notice("Left and Right: the bench");
+        s_told = true;
+    }
+}
+
 static void st_open_party(void)   { Win_OpenStep(party_buf()); }  /* loc_AD4C */
 static void st_party_cursor(void) { first_row_cursor(party_rows()); } /* loc_AD58 */
 
@@ -472,6 +533,8 @@ static void st_pick_member(void)   /* loc_AD76 (buying at $5C, selling at $DC) *
 {
     uint8_t pad = pressed();
     bool buying = routine() == 0x5C;
+    if (turn_party_page(pad))
+        return;
     if (pad & PAD_B) {
         PlaySelectionSound();
         set_routine(buying ? 0x90 : 0x98);
@@ -1713,6 +1776,7 @@ void MainGame_Store(void)
     else if (kind == 5)
         run_steps(k_tech_steps, sizeof(k_tech_steps) / sizeof(k_tech_steps[0]));
 
+    Roster_ShowShopPage(0);
     /* MainGameStore_Exit: back to the field. */
     ram_w16(RAM_SCENE_ID, ram_u16(ST_SAVED_SCENE));
     ProcessFadeOut();

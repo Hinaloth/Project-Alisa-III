@@ -263,6 +263,7 @@ void FadeOutField(void)
             if (v)
                 ram_w8(RAM_PALETTE_COMPONENTS + c, (uint8_t)(v - 2));
         }
+        GuestColours_Fade(false);
         MoveToMainPaletteTable();
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, GSF2_UPDATE_CRAM);
     }
@@ -282,6 +283,7 @@ void FadeInField(void)
             if (v != ram_u8(RAM_PALETTE_TARGET + c))
                 ram_w8(RAM_PALETTE_COMPONENTS + c, (uint8_t)(v + 2));
         }
+        GuestColours_Fade(true);
         MoveToMainPaletteTable();
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, GSF2_UPDATE_CRAM);
     }

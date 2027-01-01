@@ -13,6 +13,7 @@
  */
 #include "game.h"
 #include "tweaks.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 #define RAM_SHUTTLE_TRIP   0xFFFFD128u   /* word: offset in ShuttleScriptsOffs */
@@ -33,6 +34,12 @@
 #define SFX_LANDED         0xE3
 #define MUSIC_SATELLITE    0xA3
 #define GEN_AYN 1
+#define GEN_NIAL 2
+
+/* The port's Randomizer: a flight can interrupt an event that is counting
+ * something, so the event object is put back whole at the landing. */
+static uint8_t s_event[0x40];
+static bool    s_event_kept;
 
 static bool tick(uint32_t obj, uint8_t mask)
 {
@@ -55,6 +62,9 @@ void Shuttle_CheckRequest(uint32_t ev)
     if (!ram_btst(0xFFFFD008u, 5))
         return;
     ram_bclr(0xFFFFD008u, 5);
+    s_event_kept = Rando_Eras();
+    for (uint32_t i = 0; i < sizeof s_event; i++)
+        s_event[i] = ram_u8(ev + i);
     ram_w16(ev + OBJ_FRAME_COUNTER, 1);   /* shake by one pixel */
     uint32_t t = SHUTTLE_SCRIPTS + ram_u16(RAM_SHUTTLE_TRIP);
     t += bus_read16(t);
@@ -144,6 +154,10 @@ static void landed(uint32_t ev)   /* loc_196A2: the event object's own code agai
     ram_bclr(RAM_GLOBAL_STATUS_FLAGS_4, GSF4_NO_PRIMARY_OBJS);
     Tweaks_SetRide(false);
     Tweaks_SetFlight(false);
+    if (s_event_kept)
+        for (uint32_t i = 0; i < sizeof s_event; i++)
+            ram_w8(ev + i, s_event[i]);
+    s_event_kept = false;
     ram_w32(ev + OBJ_UPDATE_ADDR, ram_u32(RAM_SAVED_EVENT));
     ram_bclr(0xFFFFD009u, 2);
     UpdateSFX(SFX_LANDED);
@@ -281,7 +295,8 @@ void Obj_AeroneShuttle(uint32_t obj)
 {
     static const Shuttle s = { 0x02143Cu, 0x130, 0x158, false, 0x180, 0x140, 4,
                                EVENT_DAHLIA_SPACESHIP_BOARD, EVENT_DAHLIA, -8 };
-    shuttle(obj, &s, boarded_before() ? 8 : 6);   /* to Dahlia, with the talk only the first time */
+    bool talk = !boarded_before() && !Rando_NotHere(GEN_NIAL);
+    shuttle(obj, &s, talk ? 6 : 8);   /* to Dahlia, with the talk only the first time */
 }
 
 void Obj_TechnaDungnShuttle(uint32_t obj)

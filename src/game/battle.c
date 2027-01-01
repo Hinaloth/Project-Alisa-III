@@ -37,6 +37,8 @@
  * 7 plane A needs uploading.
  */
 #include "game.h"
+#include "roster.h"
+#include "rando.h"
 #include "rom_addresses.h"
 #include "tweaks.h"
 #include "window.h"
@@ -350,7 +352,14 @@ static void spawn_enemy(uint32_t o, uint32_t data, uint32_t name, unsigned group
     ram_w8(o + 0x2C, (uint8_t)position);
     ram_w8(o + 0x2D, (uint8_t)index);
     if (ram_u8(B_FORMATION + 6) == 0x75)   /* EnemyID_Lyle: his HP is Lyle's own */
-        ram_w16(o + EN_HP, ram_u16(RAM_CHAR_STATS + 0x1AE));
+    {
+        uint16_t hp = ram_u16(RAM_CHAR_STATS + 0x1AE);
+        if (Rando_People()) {   /* slot 3 is anyone's: he is a match for Rhys, or as he joins */
+            hp = ram_u16(RAM_CHAR_STATS + CH_MAX_HP);
+            hp = hp < 75 ? 75 : hp;
+        }
+        ram_w16(o + EN_HP, hp);
+    }
     else
         ram_w16(o + EN_HP, bus_read16(data + ED_MAX_HP));
     ram_w8(o + 0x24, bus_read8(data + 0x14));
@@ -364,21 +373,25 @@ static void spawn_enemy(uint32_t o, uint32_t data, uint32_t name, unsigned group
 /* loc_5AC2: before scripted battle 0, Rhys fights alone, healed. */
 #define RAM_SAVED_STATS_OFFSETS 0xFFFFD144u
 
+static uint16_t s_members_before;   /* the port, with people shuffled: any number */
+
 static void scripted_setup(void)
 {
     if (ram_u16(B_SCRIPTED_INDEX) >> 2 != 0)
         return;
+    s_members_before = ram_u16(RAM_PARTY_MEMBERS_NUM);
     ram_w16(RAM_PARTY_MEMBERS_NUM, 0);
     ram_w16(RAM_CHAR_STATS + CH_HP, ram_u16(RAM_CHAR_STATS + CH_MAX_HP));
     ram_bclr(RAM_CHAR_STATS + CH_STATUS, 7);
     ram_bclr(RAM_CHAR_STATS + CH_STATUS, 6);
-    for (uint32_t i = 1; i <= 3; i++)
+    for (uint32_t i = 1; i <= (Rando_People() ? 4u : 3u); i++)
         ram_w16(RAM_CHAR_STATS + i * 0x80, 0);
     for (uint32_t i = 0; i < 10; i += 2) {
         ram_w16(RAM_SAVED_STATS_OFFSETS + i, ram_u16(RAM_CHAR_STATS_OFFSETS + i));
         ram_w16(RAM_CHAR_STATS_OFFSETS + i, (uint16_t)(0x80 + i * 0x40));
     }
-    ram_w16(RAM_CHAR_STATS_INDEXES, 8);   /* (the original writes 0, 2, 4, 6, 8 to the same word) */
+    if (!Rando_People())
+        ram_w16(RAM_CHAR_STATS_INDEXES, 8);   /* (the original writes 0, 2, 4, 6, 8 to the same word) */
 }
 
 /* loc_5B5C: after it, the party of three is back, all healed. */
@@ -386,8 +399,8 @@ static void scripted_aftermath(void)
 {
     if (ram_u16(B_SCRIPTED_INDEX) >> 2 != 0)
         return;
-    ram_w16(RAM_PARTY_MEMBERS_NUM, 2);
-    for (uint32_t i = 0; i < 4; i++) {
+    ram_w16(RAM_PARTY_MEMBERS_NUM, Rando_People() ? s_members_before : 2);
+    for (uint32_t i = 0; i < (Rando_People() ? s_members_before + 1u : 4u); i++) {
         uint32_t c = RAM_CHAR_STATS + i * 0x80;
         ram_w16(c, 0xC000);
         ram_w16(c + CH_HP, ram_u16(c + CH_MAX_HP));
@@ -2126,6 +2139,7 @@ static void r_rewards(void)
         }
         ram_w32(c + CH_EXP, e);
     }
+    Roster_BenchExperience(share);   /* the port: the Randomizer's bench */
     set_routine(0x260);
 }
 
@@ -2136,6 +2150,60 @@ static uint8_t stat_increase(uint32_t *rng, uint32_t *growth)
     *rng >>= 3;
     *growth -= 1;
     return bus_read8(STAT_INCREASES + bus_read8(*growth) + i);
+}
+
+/* Every level a member's experience is enough for. False: none. */
+bool LevelUpMember(unsigned who)
+{
+    uint32_t c = RAM_CHAR_STATS + who * 0x80;
+    uint32_t techs = RAM_CHAR_TECHS + who * 0x20;
+    uint32_t table = ram_u32(c + CH_EXP_TABLE);
+    uint32_t level = ram_u8(c + CH_LEVEL);
+    if (level >= bus_read32(table))
+        return false;
+    uint32_t need = table + level * 4;
+    uint32_t exp = ram_u32(c + CH_EXP);
+    if (exp < bus_read32(need))   /* experience needed for the next level */
+        return false;
+    need += 4;
+    do {   /* loc_EE36: one level */
+        uint32_t rng = UpdateRNGSeed();
+        uint32_t growth = table;
+        ram_w8(c + CH_LEVEL, (uint8_t)(ram_u8(c + CH_LEVEL) + 1));
+        unsigned v;
+        v = ram_u8(c + CH_SKILL) + stat_increase(&rng, &growth); ram_w8(c + CH_SKILL, v > 255 ? 255 : (uint8_t)v);
+        v = ram_u8(c + CH_LUCK)  + stat_increase(&rng, &growth); ram_w8(c + CH_LUCK,  v > 255 ? 255 : (uint8_t)v);
+        v = ram_u8(c + CH_SPEED) + stat_increase(&rng, &growth); ram_w8(c + CH_SPEED, v > 255 ? 255 : (uint8_t)v);
+        ram_w16(c + CH_DEFENSE, (uint16_t)(ram_u16(c + CH_DEFENSE) + stat_increase(&rng, &growth)));
+        ram_w16(c + CH_ATTACK,  (uint16_t)(ram_u16(c + CH_ATTACK)  + stat_increase(&rng, &growth)));
+        ram_w16(c + CH_MAX_TP,  (uint16_t)(ram_u16(c + CH_MAX_TP)  + stat_increase(&rng, &growth)));
+        ram_w16(c + CH_MAX_HP,  (uint16_t)(ram_u16(c + CH_MAX_HP)  + stat_increase(&rng, &growth)));
+        /* Technique growth: one bit per level in the member's table. */
+        uint32_t g = ram_u32(c + CH_TECH_GROWTH);
+        unsigned lv = ram_u8(c + CH_LEVEL);
+        g += lv >> 3;
+        unsigned bit = 16 - (lv & 7);
+        if (bus_read8(g) & (1u << (bit & 7))) {
+            unsigned step = ram_u8(c + CH_TECH_STEP);
+            ram_w8(c + CH_TECH_STEP, (uint8_t)(step + 1));
+            step = (step & 3) * 2;
+            unsigned lvl_at = bus_read8(BATTLE_TECH_GROWTH + step + 1);
+            unsigned cnt_at = bus_read8(BATTLE_TECH_GROWTH + step);
+            for (int k = 0; k < 4; k++) {
+                uint32_t t = techs + (uint32_t)k * 8;
+                uint8_t l = ram_u8(t + lvl_at);
+                if (l) {
+                    ram_w8(t + lvl_at, (uint8_t)(l + 1));
+                    ram_w8(t + cnt_at, (uint8_t)(ram_u8(t + cnt_at) + 1));
+                }
+            }
+        }
+        uint32_t n = bus_read32(need);
+        need += 4;
+        if (!n || exp < n)
+            break;
+    } while (1);
+    return true;
 }
 
 /* $260 / $264: level ups, one member at a time. */
@@ -2154,56 +2222,10 @@ static void r_level_ups(void)
             wait_message();
             return;
         }
-        uint32_t c = RAM_CHAR_STATS + who * 0x80;
-        uint32_t techs = RAM_CHAR_TECHS + who * 0x20;
-        uint32_t table = ram_u32(c + CH_EXP_TABLE);
-        uint32_t level = ram_u8(c + CH_LEVEL);
-        if (level >= bus_read32(table))
+        if (!LevelUpMember(who))
             continue;
-        uint32_t need = table + level * 4;
-        uint32_t exp = ram_u32(c + CH_EXP);
-        if (exp < bus_read32(need))   /* experience needed for the next level */
-            continue;
-        need += 4;
-        do {   /* loc_EE36: one level */
-            uint32_t rng = UpdateRNGSeed();
-            uint32_t growth = table;
-            ram_w8(c + CH_LEVEL, (uint8_t)(ram_u8(c + CH_LEVEL) + 1));
-            unsigned v;
-            v = ram_u8(c + CH_SKILL) + stat_increase(&rng, &growth); ram_w8(c + CH_SKILL, v > 255 ? 255 : (uint8_t)v);
-            v = ram_u8(c + CH_LUCK)  + stat_increase(&rng, &growth); ram_w8(c + CH_LUCK,  v > 255 ? 255 : (uint8_t)v);
-            v = ram_u8(c + CH_SPEED) + stat_increase(&rng, &growth); ram_w8(c + CH_SPEED, v > 255 ? 255 : (uint8_t)v);
-            ram_w16(c + CH_DEFENSE, (uint16_t)(ram_u16(c + CH_DEFENSE) + stat_increase(&rng, &growth)));
-            ram_w16(c + CH_ATTACK,  (uint16_t)(ram_u16(c + CH_ATTACK)  + stat_increase(&rng, &growth)));
-            ram_w16(c + CH_MAX_TP,  (uint16_t)(ram_u16(c + CH_MAX_TP)  + stat_increase(&rng, &growth)));
-            ram_w16(c + CH_MAX_HP,  (uint16_t)(ram_u16(c + CH_MAX_HP)  + stat_increase(&rng, &growth)));
-            /* Technique growth: one bit per level in the member's table. */
-            uint32_t g = ram_u32(c + CH_TECH_GROWTH);
-            unsigned lv = ram_u8(c + CH_LEVEL);
-            g += lv >> 3;
-            unsigned bit = 16 - (lv & 7);
-            if (bus_read8(g) & (1u << (bit & 7))) {
-                unsigned step = ram_u8(c + CH_TECH_STEP);
-                ram_w8(c + CH_TECH_STEP, (uint8_t)(step + 1));
-                step = (step & 3) * 2;
-                unsigned lvl_at = bus_read8(BATTLE_TECH_GROWTH + step + 1);
-                unsigned cnt_at = bus_read8(BATTLE_TECH_GROWTH + step);
-                for (int k = 0; k < 4; k++) {
-                    uint32_t t = techs + (uint32_t)k * 8;
-                    uint8_t l = ram_u8(t + lvl_at);
-                    if (l) {
-                        ram_w8(t + lvl_at, (uint8_t)(l + 1));
-                        ram_w8(t + cnt_at, (uint8_t)(ram_u8(t + cnt_at) + 1));
-                    }
-                }
-            }
-            uint32_t n = bus_read32(need);
-            need += 4;
-            if (!n || exp < n)
-                break;
-        } while (1);
         UpdateSFX(SFX_LEVEL_UP);
-        ram_w32(RAM_CHAR_NAME_SAVED, c + CH_NAME);
+        ram_w32(RAM_CHAR_NAME_SAVED, RAM_CHAR_STATS + who * 0x80 + CH_NAME);
         panel_clear();
         panel_message(TXT_LEVEL_UP, FG_PANEL_TEXT);
         wait_message();

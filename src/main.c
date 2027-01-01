@@ -28,11 +28,13 @@
  *                     scripted with --press/--hold/--key use none unless
  *                     given one, so tests never change the player's)
  *
- *   --save PATH       use this save file instead of the one next to the ROM
+ *   --save PATH       keep all saved games in this one file, instead of each in
+ *                     its own in the folder "save" next to the program
+ *   --save-dir PATH   use this folder instead of that one
  *   --dump-ram N FILE write the 64 KiB of work RAM at frame N (for tests)
  *
  * Runs scripted with --press / --hold / --key / --click start from blank
- * save RAM and never write the .srm file (unless --save names one), so
+ * save RAM and never write any (unless --save or --save-dir names where), so
  * tests can't touch the player's saved games.
  *
  * The installers build with ALISA3_INSTALLED: the player's ROM is inside the
@@ -79,6 +81,7 @@ typedef struct Shot {
 typedef struct Options {
     const char *rom_path;
     const char *save_path;   /* --save */
+    const char *save_dir;    /* --save-dir */
     long        dump_frame;  /* --dump-ram */
     const char *dump_path;
     bool        info_only;
@@ -117,6 +120,7 @@ static bool parse_args(int argc, char **argv, Options *opt)
     SDL_zerop(opt);
     opt->rom_path   = NULL;
     opt->save_path  = NULL;
+    opt->save_dir   = NULL;
     opt->dump_frame = -1;
     opt->dump_path  = NULL;
     opt->info_only  = false;
@@ -181,6 +185,8 @@ static bool parse_args(int argc, char **argv, Options *opt)
             opt->dump_path = argv[++i];
         } else if (SDL_strcmp(a, "--save") == 0 && i + 1 < argc) {
             opt->save_path = argv[++i];
+        } else if (SDL_strcmp(a, "--save-dir") == 0 && i + 1 < argc) {
+            opt->save_dir = argv[++i];
         } else if (SDL_strcmp(a, "--fast") == 0) {
             opt->fast = true;
         } else if (SDL_strcmp(a, "--mute") == 0) {
@@ -270,11 +276,19 @@ static const char *settings_file(void)
 #endif
 }
 
+static const char *save_folder(void)
+{
+    static char path[1000];
+    const char *base = SDL_GetBasePath();
+    SDL_snprintf(path, sizeof path, "%ssave", base ? base : "");
+    return path;
+}
+
 static bool load_rom(Rom *rom, const char *override_path)
 {
 #ifdef ALISA3_INSTALLED
     if (!override_path) {
-        /* Names the save alisa3.srm, next to the program. */
+        /* Where earlier versions had the save: alisa3.srm, next to the program. */
         char path[1024];
         const char *base = SDL_GetBasePath();
         SDL_snprintf(path, sizeof path, "%salisa3.md", base ? base : "");
@@ -313,12 +327,12 @@ int main(int argc, char **argv)
     }
     g_rom = &rom;
     bool scripted = opt.press_count > 0 || opt.event_count > 0;
-    bool use_save = opt.save_path || !scripted;
+    bool use_save = opt.save_path || opt.save_dir || !scripted;
     Tweaks_SetTitleBox(opt.title_box || opt.press_count == 0);
     if (opt.save_path)
         sram_load_file(opt.save_path);
-    else if (use_save)
-        sram_load(rom.path);
+    else if (use_save && !opt.info_only)
+        sram_load_folder(opt.save_dir ? opt.save_dir : save_folder(), rom.path, Tweaks_DescribeSave);
 
     if (opt.info_only) {
         rom_free(&rom);
@@ -447,10 +461,7 @@ int main(int argc, char **argv)
                     input_ignore_held();
                 continue;
             }
-            if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE)
-                running = false;
-            else
-                input_handle_event(&ev);
+            input_handle_event(&ev);   /* Escape opens the menu (f1menu.c), it doesn't quit */
         }
 
         bool menu_open = f1menu_is_open();

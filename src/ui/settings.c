@@ -29,6 +29,7 @@ void settings_defaults(Settings *s)
     s->mute_unfocused = false;
     s->qol_encounter = Tweaks_EncounterDefault();
     s->qol_exp = s->qol_meseta = Tweaks_RewardDefault();
+    s->rando_shops = s->rando_people = true;
 }
 
 void settings_apply_audio(bool focused)
@@ -88,6 +89,7 @@ static void set_value(Settings *s, const char *key, const char *val)
     else if (!strcmp(key, "pad_in_background")) s->pad_in_background = n != 0;
     else if (!strcmp(key, "encounter_rate")) s->qol_encounter = clampi(n, 0, Tweaks_EncounterChoices() - 1);
     else if (!strcmp(key, "experience"))     s->qol_exp = clampi(n, 0, Tweaks_RewardChoices() - 1);
+    else if (!strcmp(key, "bench_exp"))      s->qol_bench_exp = clampi(n, 0, 2);
     else if (!strcmp(key, "meseta"))         s->qol_meseta = clampi(n, 0, Tweaks_RewardChoices() - 1);
     else if (!strcmp(key, "objective"))      s->qol_objective = n != 0;
     else if (!strcmp(key, "debug_menu"))     s->qol_debug = n != 0;
@@ -96,6 +98,13 @@ static void set_value(Settings *s, const char *key, const char *val)
     else if (!strcmp(key, "item_info"))      s->qol_item_info = n != 0;
     else if (!strcmp(key, "equip_marks"))    s->qol_equip_marks = n != 0;
     else if (!strcmp(key, "seven_files"))    s->qol_seven_files = n != 0;
+    else if (!strcmp(key, "auto_save"))      s->qol_auto_save = n != 0;
+    else if (!strcmp(key, "shuffled_shops")) s->rando_shops = n != 0;
+    else if (!strcmp(key, "shuffled_party")) s->rando_people = n != 0;
+    else if (!strcmp(key, "random_starter")) s->rando_starter = n != 0;
+    else if (!strcmp(key, "early_weapon")) s->rando_weapon = n != 0;
+    else if (!strcmp(key, "xp_bundles")) s->rando_bundles = n != 0;
+    else if (!strcmp(key, "spoiler_log")) s->rando_spoiler = n != 0;
     else if (!strcmp(key, "zoom_world_map")) s->qol_zoom_world = clampi(n, 0, 2);
     else if (!strcmp(key, "zoom_town_map"))  s->qol_zoom_town = clampi(n, 0, 2);
     else if (!strcmp(key, "minimap"))        s->qol_minimap = n != 0;
@@ -174,6 +183,7 @@ void settings_save(void)
     fprintf(f, "pad_in_background = %d\n", s->pad_in_background ? 1 : 0);
     fprintf(f, "encounter_rate = %d\n", s->qol_encounter);
     fprintf(f, "experience = %d\n", s->qol_exp);
+    fprintf(f, "bench_exp = %d\n", s->qol_bench_exp);
     fprintf(f, "meseta = %d\n", s->qol_meseta);
     fprintf(f, "objective = %d\n", s->qol_objective ? 1 : 0);
     fprintf(f, "debug_menu = %d\n", s->qol_debug ? 1 : 0);
@@ -182,6 +192,13 @@ void settings_save(void)
     fprintf(f, "equip_marks = %d\n", s->qol_equip_marks ? 1 : 0);
     fprintf(f, "item_info = %d\n", s->qol_item_info ? 1 : 0);
     fprintf(f, "seven_files = %d\n", s->qol_seven_files ? 1 : 0);
+    fprintf(f, "auto_save = %d\n", s->qol_auto_save ? 1 : 0);
+    fprintf(f, "shuffled_shops = %d\n", s->rando_shops ? 1 : 0);
+    fprintf(f, "shuffled_party = %d\n", s->rando_people ? 1 : 0);
+    fprintf(f, "random_starter = %d\n", s->rando_starter ? 1 : 0);
+    fprintf(f, "early_weapon = %d\n", s->rando_weapon ? 1 : 0);
+    fprintf(f, "xp_bundles = %d\n", s->rando_bundles ? 1 : 0);
+    fprintf(f, "spoiler_log = %d\n", s->rando_spoiler ? 1 : 0);
     fprintf(f, "zoom_world_map = %d\n", s->qol_zoom_world);
     fprintf(f, "zoom_town_map = %d\n", s->qol_zoom_town);
     fprintf(f, "minimap = %d\n", s->qol_minimap ? 1 : 0);

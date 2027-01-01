@@ -21,14 +21,14 @@ Put the ROM in the `rom/` folder. Any file ending in `.bin`, `.md`, `.gen` or
 port targets the **USA/Europe release** (`GM 1303-01`, CRC32 `C6B42B0F`);
 other releases are refused because their code and data layout differ.
 
-Current version: **1.0.0** (the first complete release: the whole game plays from start to credits).
+Current version: **1.1.0** (1.0.0, which plays from start to credits, and the Randomizer).
 
 ## Installing
 
 The installers compile the game on your computer from your own ROM, without
-any tools to install first: `alisa3-1.0.0-windows-setup.exe` (Windows 10 or
+any tools to install first: `alisa3-1.1.0-windows-setup.exe` (Windows 10 or
 newer, 64-bit), or on Linux (x86-64, glibc 2.34 or newer)
-`sh alisa3-1.0.0-linux-installer.run`. To rebuild the installers
+`sh alisa3-1.1.0-linux-installer.run`. To rebuild the installers
 yourself, see `installer/README.md`.
 
 ## Building
@@ -79,23 +79,140 @@ SDL's own build packages, such as on Debian/Ubuntu:
     build/alisa3 --fast --title-box --press 450 ...   # keep the title box (--press runs skip it)
     build/alisa3 --fast --frames 1200 --wav out.wav   # record the sound to a file
 
-Saved games are kept next to the ROM in a `.srm` file (gitignored). Runs
+Saved games are kept in the folder `save` next to the program (gitignored). Runs
 scripted with `--press` / `--hold` start with no saves and never write it,
 unless `--save PATH` names a save file to use instead.
 
 Controls: arrow keys = D-pad, A/S/D (or Z/X/C) = A/B/C, Enter = Start,
-Esc = quit. A connected gamepad also works.
+F1 or Esc = options menu (Esc can't be rebound; quit from the menu
+or by closing the window). A connected gamepad also works.
 
 The ROM is searched for in `./rom/` under the current folder, then next to
 the executable and up to three folders above it, so running from `build/`
 works too. No absolute paths, user-profile or AppData folders are used.
 
-Saved games go next to the ROM, as `<rom name>.srm` (the usual emulator
-format). With the Seven save files option (QoL), the port has seven files where
-the game has two: files 1 and 2
-are where the game keeps them, so those move between the port and an
-emulator; files 3 to 7 follow them in the same `.srm`, which only the port
-reads. They are ignored by git.
+Saved games go in the folder `save` next to the program, each in a file of its
+own named as the game's file list shows it: `File 1 - Rhys - Lv 5 - Landen.srm`.
+The name follows the game as you save. Only the start, up to the number, says
+which file it is, so a save can be copied, moved to another number or given to
+someone by its file alone. With two for the same number, the newest counts.
+
+Each is also an emulator's save file (`.srm`) with the game as its file 1, so
+they can go to an emulator; coming from one, its file 1 is read. The first time,
+while there is no `save` folder, all the games in the files earlier versions
+kept next to the ROM (`<rom name>.srm`) are copied in, and those files are left
+as they are. With the Seven save files option (QoL), the port has seven files
+where the game has two.
+
+With the Auto-save option (QoL, off at first), entering another map saves the
+game in a file of its own, `Auto-save - ...` or `Randomizer auto-save - ...`.
+The file screen lists it last, as `Auto:`. Each mode has one, the next auto-save
+replaces it, and the numbered files are never touched. An event that begins on
+the way in is waited out first.
+
+## The Randomizer
+
+This is a fork of the port with a second mode. On the title screen, press
+Start and choose Randomizer, below Start / Continue. Its saved games are
+separate from the normal game's: in the same folder, they are named
+`Randomizer 1 - Rhys - Lv 5 - Landen.srm`.
+
+A new game takes the seed shown on that page: type digits to change it, or
+confirm it for another random one. The same seed with the same options always
+gives the same game. While playing, F1 > Options shows the seed. Two options
+below the seed apply to new games, and are kept in each saved game:
+
+- **Shuffled Shops.** Every weapon and armour for sale is a find. Off, shops
+  sell what they always did.
+- **Shuffled Party Members.** The heroes and companions are finds. Off, a hero
+  joins when their generation is first visited, and companions when the story
+  has them join.
+
+The seven generations are played side by side. Rhys's is open from the start.
+The keys to the other six are finds like any other. F1 > Options > Generations
+lists them and travels between those you have the key to, while the party is on
+foot with nothing going on. In Rhys's generation that is after the escape from
+Landen's dungeon.
+
+- Each generation keeps its own story and place.
+- There is one party for all of them, with its bags and gear. Rhys is in it
+  from the start. Chests, Meseta, the bank and the finale are shared too.
+- Everyone joins with nothing: no gear and an empty bag.
+- A wedding gives a gift and doesn't end the generation. The boss before it
+  doesn't come back.
+- 79 ordinary treasure chests are shuffled.
+- So are eight key items: the Sapphire, Twins Ruby, Dragon Tear, Mystery Star,
+  Laya's Pendant and Wren's Aqua, Sub and Aero Parts. They can be in any
+  chest, come with a wedding, or be brought by Thea or Ryan, and by Laya. The
+  caves, palaces and Wren look for the item itself. It is never in a bag or the
+  bank: the tracker lists those found, and every generation shares them.
+- Every seed can be finished: no key item or generation key is where only itself
+  could lead.
+- The five legendary weapons are shuffled too: Orakio's Sword, Miun's Claw, the
+  Siren Shot, Laya's Bow and Lune's Slicer can be in any chest outside LaShute,
+  where the sword was in the Sunken Palace, or in a shop.
+- So are the Nei word, Megido and Grantz, which can also come with a wedding or
+  a companion. Once all five weapons are found, the elders of Sage
+  Isle give a third-generation hero whatever they hold instead of the word.
+- Skyhaven turns the five weapons into Nei's weapons once they and the word are
+  found. Dark Force's chest stays sealed until Megido and Grantz are.
+- Six bosses give something when beaten: Lyle, the King of Cille, Sari, Siren,
+  Lune and Rulakir.
+- Each of the 144 things the weapon and armour shops sell is replaced by a find,
+  sold once: the shelf then stays empty. A find costs twice what
+  it sells for; one that can't be sold costs 50 Meseta in the shops that can be
+  got to at once, and twice as much for each step of finds needed to get there.
+- The seven heroes and ten companions are shuffled. They can be anywhere but in
+  a shop, and one of them is always within Rhys's first reach. Each of the 16
+  meetings where the story has someone join gives something instead, once, and
+  the story goes on as if they had joined. Whoever is found joins the party, or
+  waits on the bench when it is full. Wren's parts need Wren found.
+
+Four more options on the Randomizer page, all off at first:
+
+- **Random Starter Character.** The seed chooses who begins the game, out of all
+  seventeen, and Rhys is a find like the others. Needs Shuffled Party Members.
+- **Guaranteed Early Weapon.** One of the three chests in the first cell, in
+  Landen's dungeon, has a weapon that whoever begins the game can use.
+- **XP Bundles.** Ten of the chests and bosses give experience on top of their
+  find: as much for each of the party still standing, and for the bench what
+  Bench XP says (none, half or all). The further into the seed, the bigger the
+  bundle. The finds themselves are the same with and without.
+- **Spoiler Log.** Starting a game writes `Randomizer spoiler - seed N.txt` in the
+  folder `save`: what opens the way, in the order it can be found, then what
+  every place holds.
+
+F1 > Options > Bank and bench:
+
+- **Bench.** Anyone found can take any place in the party, the first included. The
+  face of whoever is under the cursor is shown beside the list.
+  Those on the bench keep their level, bag and gear. With Bench XP (Quality of
+  Life > Battles) they gain as much experience as each of the party, or half.
+  In shops, Left and Right in the list of people show those on the bench, to buy
+  for them or sell what they carry.
+- **Bank.** What is found with every bag full goes there. Items can be put in
+  and taken out anywhere but in dungeons.
+
+F1 > Options > Tracker shows the generations, keys, Wren's parts, weapons and people found, and each area with
+the checks open now and those left. An area's page lists its checks and what
+the ones done held; a shop's find is named once seen for sale, and greyed out
+once bought. Confirm on a find seen for sale to junk it: it then counts as done in
+the tracker, but stays on sale. Confirm again to take that back. Places that can't be reached yet are greyed out. "Open" means a
+check can be reached with the generations and key items you have; the line at the bottom says with whom, or what is missing.
+
+In the mode, things are named in the colour of their worth wherever they are
+listed or found: gold for what the game can't be finished without, and everyone
+who can join; blue for the two best of each kind of gear someone can wear, and
+the Monitor; white for the rest.
+
+Games started with earlier builds, in `<rom name> - Randomizer Generations.srm`, `<rom name> - Randomizer People.srm`,
+`- Randomizer Checks.srm`, `- Randomizer Words.srm`, `- Randomizer Weapons.srm`, `- Randomizer Party.srm`, `- Randomizer Keys.srm`,
+`- Randomizer Eras.srm` or `- Randomizer.srm`, are carried over the first time
+(from the newest of them) and keep the rules they were started with. The old files are left as they are.
+
+`src/game/rando.c` does all this and `src/game/rando_logic.h` says which
+chests each generation can reach. `src/game/roster.c` is the bench and the bank. The
+normal game is not changed.
 
 F1 > PC Settings > Display > Battle parallax makes the ground of the battle
 backgrounds scroll too, as in the Japanese release. It is off by default and
@@ -157,8 +274,7 @@ the port. It is not part of this repository and is not needed to build or play.
       sound, all three generations and their weddings, Wren's forms,
       shuttles, the space scenes, the Dark Force, the four endings and the
       staff roll, and the intro after the title screen.
-- [x] Milestone 5: played all the way through, from the start to the
-      credits, by a human player in a natural playthrough.
+- [x] Milestone 5: played all the way through, from the start to the credits, by a human player in a natural playthrough.
 
 ## Credits
 

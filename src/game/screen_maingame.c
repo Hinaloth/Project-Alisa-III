@@ -8,6 +8,7 @@
  */
 #include "game.h"
 #include "tweaks.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 /* loc_1A22: reload the field at scene_id_saved / scene_x,y_pos. The next
@@ -147,6 +148,9 @@ void Screen_MainGame(void)
         ram_w16(RAM_GAME_SCREEN_ROUTINE, 4);
         break;
     case 0x04:
+        Tweaks_AutoSave();   /* the port */
+        if (Rando_RunRequest())
+            break;
         field_requests();
         break;
     default:

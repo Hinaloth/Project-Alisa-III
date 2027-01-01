@@ -9,6 +9,8 @@
  * Throughout, the shuttles can be called (loc_19516).
  */
 #include "game.h"
+#include "roster.h"
+#include "rando.h"
 #include "rom_addresses.h"
 #include "window.h"
 #include "tweaks.h"
@@ -186,11 +188,6 @@ static void to_start(uint32_t ev, uint32_t then)
     ram_w16(ev + EV_TIMER, 0);
 }
 
-static void add_members(int n)
-{
-    ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + n));
-}
-
 /* ---- the common chain --------------------------------------------------- */
 
 /* The unused "load" entries of the four generations: only the shuttles. */
@@ -199,7 +196,9 @@ void Event_Gen3Shuttles(uint32_t ev) { Shuttle_CheckRequest(ev); }
 /* Miun has joined (her two flags): the Siren of the Sage Isle can appear. */
 void Event_Gen3SirenWakes(uint32_t ev)
 {
-    if (ram_u16(RAM_EVENT_FLAGS + EVENT_FLAG_MIUN) == 0xFFFF) {
+    /* The port's Randomizer: once the five weapons are found, wherever. */
+    if (Rando_Weapons() ? Rando_WeaponsFound() == RANDO_WEAPONS
+                        : ram_u16(RAM_EVENT_FLAGS + EVENT_FLAG_MIUN) == 0xFFFF) {
         set_flag(EVENT_FLAG_SIREN_SAGE_ISLE2);
         next(ev, EV_NEI_WEAPONS);
     }
@@ -223,7 +222,7 @@ static void unequip_bonus(uint16_t item, unsigned member)
  * weapon of its kind (unequipped). The original walks an empty inventory
  * as if it had 32768 items, scanning RAM; empty ones are skipped here, as
  * the disassembly's bug fix does. */
-static void legend_to_nei_weapons(void)
+void ConvertLegendWeapons(void)
 {
     for (int m = 0x80; m >= 0; m -= 0x20) {
         uint32_t inv = RAM_CHAR_INVENTORY + (uint32_t)m;
@@ -239,12 +238,14 @@ static void legend_to_nei_weapons(void)
             }
         }
     }
+    for (uint32_t t = NEI_WEAPON_TABLE; t < NEI_WEAPON_TABLE + 5 * 4; t += 4)   /* the port */
+        Bank_Turn(bus_read16(t) >> 4, bus_read16(t + 2) >> 4);
 }
 
 void Event_Gen3NeiWeapons(uint32_t ev)
 {
     if (flag(EVENT_FLAG_NEI_WEAPONS)) {
-        legend_to_nei_weapons();
+        ConvertLegendWeapons();
         next(ev, EV_DARK_FORCE);
     }
     Shuttle_CheckRequest(ev);
@@ -336,7 +337,7 @@ void Event_SeanEscape(uint32_t ev)   /* the shuttle to Aridia */
 {
     ram_w16(RAM_SPACE_SCENE, 0x10);
     ram_bset(RAM_GLOBAL_STATUS_FLAGS, 0);
-    add_members(2);
+    Rando_StoryMembers(2);
     set_flag(EVENT_FLAG_AZURA_ESCAPE);
     next(ev, EV_SEAN_ARIDIA);
 }
@@ -389,7 +390,7 @@ void Event_CrysJoin(uint32_t ev)
 {
     if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_2, 4))
         return;
-    add_members(2);
+    Rando_StoryMembers(2);
     cutscene(false);
     InitMapObjects();
     next(ev, EV_SIREN_WAKES);
@@ -444,7 +445,8 @@ void Event_AdanJoin(uint32_t ev)
 {
     if (!every(ev, 7))
         return;
-    add_members(3);
+    Rando_StoryMembers(3);
+    Rando_Meet(3);
     cutscene(false);
     InitMapObjects();
     next(ev, EV_SIREN_WAKES);
@@ -491,7 +493,9 @@ void Event_AronSpace(uint32_t ev)
     ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 4);
     set_flag(EVENT_FLAG_ARON_QUEST_START2);
     next(ev, EV_ARON_JOIN);
-    ram_w16(RAM_PARTY_MEMBERS_NUM, 3);
+    if (!Rando_People())
+        ram_w16(RAM_PARTY_MEMBERS_NUM, 3);
+    Rando_Meet(3);
 }
 
 void Event_AronJoin(uint32_t ev)
@@ -560,7 +564,16 @@ void MainGame_Ending(void)
     ram_w16(RAM_CUTSCENE_JOYPAD_INPUT, 0);
 }
 
-static uint16_t heir(void) { return (uint16_t)((ram_u16(RAM_GENERATION_INDEX) - GEN_SEAN) * 2); }
+static uint16_t heir(void)
+{
+    int gen = ram_u16(RAM_GENERATION_INDEX);
+    /* The port's Randomizer: in an earlier generation, the ending is that of the
+     * first of the four heirs whose own has been played. */
+    for (int e = GEN_SEAN; gen < GEN_SEAN && e < GEN_SEAN + 4; e++)
+        if (Rando_EraVisited(e))
+            gen = e;
+    return (uint16_t)((gen < GEN_SEAN ? 0 : gen - GEN_SEAN) * 2);
+}
 
 static void ending_picture(uint16_t scene, uint32_t script, uint16_t sfx, uint8_t wait)
 {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(alisa3 VERSION 1.0.0 LANGUAGES C)
+project(alisa3 VERSION 1.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -92,6 +92,8 @@ add_executable(alisa3
     src/game/objects.c
     src/game/palette.c
     src/game/party.c
+    src/game/rando.c
+    src/game/roster.c
     src/game/routines.c
     src/game/save.c
     src/game/scene.c

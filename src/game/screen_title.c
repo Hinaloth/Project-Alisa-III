@@ -19,6 +19,7 @@
 #include "rom_addresses.h"
 #include "vdp.h"
 #include "tweaks.h"
+#include "rando.h"
 #include "ui/f1menu.h"
 
 #define SCENE_ID_TITLE  0x210
@@ -36,8 +37,8 @@ static uint8_t tick_timer_hi(void)
 }
 
 /* loc_1AEA: Start goes to the game select screen. The port puts its title
- * box first (Start / Continue, Options, Quit Game): Start opens it, and its
- * Start / Continue comes back here to go on. */
+ * box first (Start / Continue, Randomizer, Options, Quit Game): Start opens
+ * it, and its Start / Continue, or the Randomizer's, comes back here to go on. */
 static bool check_start(void)
 {
     if (!Tweaks_TitleBox()) {
@@ -115,6 +116,7 @@ void ClearTextRows(int last)
 
 static void title_init(void)   /* routine $00, loc_13DA */
 {
+    Rando_SetActive(false);   /* the title box chooses the mode again */
     VDPDisableVInterrupt();
     ram_w16(RAM_SCENE_ID, SCENE_ID_TITLE);
     ProcessSceneData();

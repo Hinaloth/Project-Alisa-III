@@ -460,7 +460,8 @@ void Obj_MapControls(uint32_t obj)
             ram_bclr(RAM_GLOBAL_STATUS_FLAGS_3, 5);
             ram_w16(RAM_SCRIPT_OFFSET, 0);
         }
-        ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 2);
+        if (ram_u16(RAM_SCRIPT_OFFSET) != SCRIPT_NONE)   /* the port: already told in a note */
+            ram_bset(RAM_GLOBAL_STATUS_FLAGS_2, 2);
         ram_w16(obj + OBJ_ROUTINE, 4);
         mark_cells_in_front(obj, false);
         break;

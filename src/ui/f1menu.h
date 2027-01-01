@@ -16,7 +16,7 @@
 void f1menu_init(void);
 bool f1menu_is_open(void);
 void f1menu_open(void);
-/* The title box (Start / Continue, Options, Quit game), opened by Start
+/* The title box (Start / Continue, Randomizer, Options, Quit game), opened by Start
  * on the title screen. */
 void f1menu_open_title(void);
 /* Gives the menu an event. Returns true if the menu used it (the game must
@@ -30,5 +30,9 @@ void f1menu_set_focus(bool focused);
 void f1menu_render(uint32_t *pixels);
 /* Shows a short note at the top of the screen for a moment. */
 void f1menu_toast(const char *text);
+/* The same for something found: these wait for one another, and one that a
+ * toast covers comes back after it. */
+void f1menu_notice(const char *text);
+bool f1menu_noticing(void);
 
 #endif

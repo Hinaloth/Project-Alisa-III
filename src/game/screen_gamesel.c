@@ -19,10 +19,13 @@
  *
  * The port has seven files (save.c): their states are kept here rather
  * than in $5E/$60, "no file" is NO_FILE, and the file list is the port's
- * own window, one file a line as "Name - Lv - Place".
+ * own window, one file a line as "Name - Lv - Place", then the auto-save if
+ * there is one.
  */
 #include "game.h"
+#include "roster.h"
 #include "tweaks.h"
+#include "rando.h"
 #include "rom_addresses.h"
 #include "window.h"
 #include "input.h"
@@ -48,7 +51,7 @@
 #define RAM_MSG_SPEED     0xFFFFD11Cu   /* battle_msg_timer_saved */
 
 #define NO_FILE           0xFF          /* in GS_CHOSEN_SLOT: B pressed */
-static uint16_t s_state[SAVE_FILES];    /* 0 none, 4 fine, 8 defect */
+static uint16_t s_state[SAVE_AUTO + 1];  /* 0 none, 4 fine, 8 defect */
 
 static int valid_files(void)
 {
@@ -58,13 +61,16 @@ static int valid_files(void)
     return n;
 }
 
+static bool has_auto(void) { return s_state[SAVE_AUTO] == 4; }
+static int  saved_games(void) { return valid_files() + has_auto(); }
+
 /* The one file in use, * 4 (only one game saved). */
 static uint16_t the_only_file(void)
 {
     for (int f = 0; f < Tweaks_SaveFiles(); f++)
         if (s_state[f] == 4)
             return (uint16_t)(f * 4);
-    return 0;
+    return has_auto() ? SAVE_AUTO * 4 : 0;
 }
 
 static uint16_t routine(void)            { return ram_u16(RAM_GAME_GENERAL_ROUTINE); }
@@ -148,25 +154,31 @@ static bool menu_move(uint8_t pad, int max_sel, bool wrap_to_zero)
 
 /* ---- checking the saved games ----------------------------------------- */
 
+/* Checked, and repaired from its backup, without a message. */
+static void check_quietly(int f)
+{
+    uint16_t state = 0;
+    if (SaveSlotHeaderValid(f)) {
+        state = 4;
+        if (!SaveSlotChecksumValid(f)) {
+            SaveSlotRestoreBackup(f);
+            if (!SaveSlotHeaderValid(f) || !SaveSlotChecksumValid(f)) {
+                state = 0;
+                SaveSlotSetAside(f);
+            }
+        }
+    }
+    s_state[f] = state;
+}
+
 static void st_checking_message(void)   /* loc_114EA */
 {
+    check_quietly(SAVE_AUTO);
     if (Tweaks_SaveFiles() > 2) {
         /* Seven files: checked, and repaired from their backups, without
          * a message each; straight on to Continue / Start / Erase. */
-        for (int f = 0; f < SAVE_FILES; f++) {
-            uint16_t state = 0;
-            if (SaveSlotHeaderValid(f)) {
-                state = 4;
-                if (!SaveSlotChecksumValid(f)) {
-                    SaveSlotRestoreBackup(f);
-                    if (!SaveSlotHeaderValid(f) || !SaveSlotChecksumValid(f)) {
-                        state = 0;
-                        SaveSlotInvalidate(f);
-                    }
-                }
-            }
-            s_state[f] = state;
-        }
+        for (int f = 0; f < SAVE_FILES; f++)
+            check_quietly(f);
         ram_w16(GS_SLOT_CHECKED, SAVE_FILES);
         set_routine(0x6C);
         return;
@@ -210,7 +222,7 @@ static void st_repair(void)             /* loc_11580 */
         state = 4;
         if (!SaveSlotChecksumValid(slot)) {
             state = 0;
-            SaveSlotInvalidate(slot);
+            SaveSlotSetAside(slot);
         }
     }
     ram_w16(GS_SLOT1_STATE, state);
@@ -230,8 +242,8 @@ static void st_next_slot(void)
 
 static void st_summary(void)            /* loc_115FA */
 {
-    ram_w16(GS_VALID_TOTAL, (uint16_t)(valid_files() * 4));
-    if (valid_files() == 0)
+    ram_w16(GS_VALID_TOTAL, (uint16_t)(saved_games() * 4));
+    if (saved_games() == 0)
         set_routine(0x158);             /* no saves: straight to message speed */
     else
         next();
@@ -274,34 +286,45 @@ static void prepare_close(uint32_t attrs)   /* loc_116FA, loc_11820 */
 }
 static void st_close_options_prepare(void)     { prepare_close(ROM_Win_SystemOption); }
 
-/* The port's file list: seven lines of "Name - Lv - Place", above the
+static bool s_list_auto;   /* the auto-save is listed, below the files */
+static int  list_rows(void) { return Tweaks_SaveFiles() + s_list_auto; }
+static int  file_of_row(int row) { return row < Tweaks_SaveFiles() ? row : SAVE_AUTO; }
+
+/* The port's file list: seven or eight lines of "Name - Lv - Place", above the
  * message box, in the file select buffer and past it (over the message
  * speed and options windows, which are built again when they open). */
 #define LIST_X      1
-#define LIST_Y      3
+#define LIST_Y      (list_rows() > SAVE_FILES ? 1 : 3)
 #define LIST_WIDTH  (38 * 2)
 #define LIST_CHARS  36
-#define LIST_HEIGHT (Tweaks_SaveFiles() * 2 + 2)
+#define LIST_HEIGHT (list_rows() * 2 + 2)
 
 void FileListAttributes(void)
 {
-    Win_SetAttributes(LIST_X, LIST_Y, LIST_WIDTH, LIST_HEIGHT, LIST_CHARS, Tweaks_SaveFiles());
+    Win_SetAttributes(LIST_X, LIST_Y, LIST_WIDTH, LIST_HEIGHT, LIST_CHARS, list_rows());
     Win_SetPosition();
 }
 
-void FileListBuild(uint32_t buffer)
+static void build_list(uint32_t buffer)
 {
     FileListAttributes();
     Win_BuildFrame(buffer);
-    char text[SAVE_FILES * (LIST_CHARS + 2)];
+    char text[(SAVE_AUTO + 1) * (LIST_CHARS + 2)];
     size_t len = 0;
-    for (int f = 0; f < Tweaks_SaveFiles(); f++) {
-        char line[48];
-        Tweaks_SlotName(f, line, sizeof line);
+    for (int f = 0; f < list_rows(); f++) {
+        char line[56];
+        Tweaks_SlotName(file_of_row(f), line, sizeof line);
         line[LIST_CHARS] = 0;
         len += (size_t)snprintf(text + len, sizeof text - len, "%s%s", f ? "\n" : "", line);
     }
     Win_SetupTextString(text, buffer + LIST_WIDTH + 2, 0x8000);
+}
+
+/* For an inn: the files only. */
+void FileListBuild(uint32_t buffer)
+{
+    s_list_auto = false;
+    build_list(buffer);
 }
 
 static void st_close_file_select_prepare(void)
@@ -314,7 +337,7 @@ static void st_close_file_select_prepare(void)
 
 static void st_erase_which(void)        /* loc_1171A */
 {
-    if (valid_files() == 1) {
+    if (saved_games() == 1) {
         ram_w16(GS_CHOSEN_SLOT, the_only_file());
         set_routine(0xAC);
         return;
@@ -334,7 +357,8 @@ static void read_save_name(int file)
 static void st_file_select_window(void) /* loc_1174E */
 {
     next();
-    FileListBuild(WINBUF_FILE_SELECT);
+    s_list_auto = has_auto();
+    build_list(WINBUF_FILE_SELECT);
 }
 
 static void st_file_select_input(void)  /* loc_1177E */
@@ -350,16 +374,16 @@ static void st_file_select_input(void)  /* loc_1177E */
     if (pad & (PAD_A | PAD_C)) {
         int sel = ram_u8(WV_SELECTION);
         bool erasing = routine() == 0x098;   /* else the continue list ($140) */
-        if (s_state[sel / 4] != 4 && !erasing)
+        if (s_state[file_of_row(sel / 4)] != 4 && !erasing)
             return;   /* nothing to continue there */
         PlaySelectionSound();
-        ram_w16(GS_CHOSEN_SLOT, (uint16_t)sel);
+        ram_w16(GS_CHOSEN_SLOT, (uint16_t)(file_of_row(sel / 4) * 4));
         Win_CursorOn(sel / 2 + 1);
         next();
         Win_UploadRows(layout);
         return;
     }
-    if (menu_move(pad, (Tweaks_SaveFiles() - 1) * 4, false))
+    if (menu_move(pad, (list_rows() - 1) * 4, false))
         Win_UploadRows(layout);
 }
 
@@ -404,7 +428,7 @@ static void st_erase(void)              /* loc_11916 */
     }
     int slot = ram_u16(GS_CHOSEN_SLOT) >> 2;
     s_state[slot] = 0;
-    ram_w16(GS_VALID_TOTAL, (uint16_t)(valid_files() * 4));
+    ram_w16(GS_VALID_TOTAL, (uint16_t)(saved_games() * 4));
     SaveSlotInvalidate(slot);
     Win_ShowMessage(bus_read32(ADDR_ErasedTexts));   /* the name read for the question */
 }
@@ -428,7 +452,7 @@ static void st_new_game_answer(void)    /* loc_11994 */
 
 static void st_continue_which(void)     /* loc_119AA */
 {
-    if (valid_files() == 1) {
+    if (saved_games() == 1) {
         ram_w16(GS_CHOSEN_SLOT, the_only_file());
         set_routine(0x154);
         return;
@@ -670,6 +694,12 @@ void LoadSavedGame(int slot)
  * restore the scene and camera and enter the main game. */
 static void enter_loaded_game(void)
 {
+    Tweaks_AutoSaveHere();
+    EnterRestoredGame();
+}
+
+void EnterRestoredGame(void)
+{
     ProcessFadeOut();
     VDPDisableDisplay();
     VDPDisableVInterrupt();
@@ -680,7 +710,8 @@ static void enter_loaded_game(void)
     }
     ram_w16(RAM_SCENE_ID, (uint16_t)(ram_u16(RAM_GENERATION_INDEX) * 2 + SCENE_GENERATION_TRANSITION));
     ProcessSceneData();
-    ram_w16(RAM_GAME_SCREEN_INDEX, (uint16_t)(ram_u16(RAM_GAME_SCREEN_INDEX) + 4));
+    Roster_LoadArt();
+    ram_w16(RAM_GAME_SCREEN_INDEX, SCREEN_MAINGAME);
     ram_w16(RAM_GAME_SCREEN_ROUTINE, 0);
     ram_w16(RAM_SCENE_ID, ram_u16(WV(0x18)));
     Tweaks_RestorePalace();
@@ -781,6 +812,8 @@ static void start_main_game(void)
     LoadMapSettings();
     VDPEnableVInterrupt();
     InitParty();
+    Roster_Starter();   /* the port */
+    Tweaks_AutoSaveHere();
     InitMapObjects();
     EmptySecondaryObjTable();
     LoadSceneObjects();
@@ -829,6 +862,7 @@ void Screen_GameSel(void)
         ram_w16(RAM_GAME_SCREEN_ROUTINE, (uint16_t)(ram_u16(RAM_GAME_SCREEN_ROUTINE) + 4));
         break;
     case 0x0C:   /* loc_17F4: the opening of a new game */
+        Rando_NewGame();
         Tweaks_SetStoryScreen(true);   /* the port: Fast hurries the story text */
         new_game_opening();
         Tweaks_SetStoryScreen(false);

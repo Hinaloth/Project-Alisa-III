@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "rando.h"
 #include "rom_addresses.h"
 #include "window.h"
 #include "ui/settings.h"
@@ -393,6 +394,12 @@ void Tweaks_HoverItem(uint16_t item, int row)
     s_hover_row = row;
     s_hover_ttl = 2;
 }
+/* No item has such a number. */
+#define HOVER_IS_TECH 0xE000u
+void Tweaks_HoverTech(int slot, uint8_t tech, int row)
+{
+    Tweaks_HoverItem((uint16_t)(HOVER_IS_TECH | (unsigned)slot << 8 | tech), row);
+}
 bool Tweaks_HoveredItem(uint16_t *item, int *row)
 {
     if (s_hover_ttl <= 0)
@@ -448,7 +455,7 @@ void Tweaks_RestorePalace(void)
     ram_w16(0xFFFFD142u, ram_u16(WV(0x52)));
 }
 
-void Tweaks_SaveGame(int slot)
+void Tweaks_MarkPlace(void)
 {
     /* Where the game picks up again (what an inn's shop screen records). */
     ram_w16(WV(0x10), ram_u16(RAM_CAMERA_X_POS));
@@ -463,7 +470,40 @@ void Tweaks_SaveGame(int slot)
     ram_w16(WV(0x50), ram_u16(0xFFFFD140u));
     ram_w16(WV(0x52), ram_u16(0xFFFFD142u));
     ram_w16(WV(0x54), SAVED_PALACE_MARK);
+}
+
+void Tweaks_SaveGame(int slot)
+{
+    Tweaks_MarkPlace();
     SaveSlotSave(slot);
+}
+
+/* The map the game is on; a generation's maps are its own. */
+static int  s_auto_map = -1;
+static bool s_auto_here;
+static int  s_auto_calm;   /* frames to go without an event, 0 when there is nothing to save */
+
+void Tweaks_AutoSaveHere(void) { s_auto_here = true; }
+
+void Tweaks_AutoSave(void)
+{
+    int map = ram_u16(RAM_GENERATION_INDEX) << 16 | ram_u16(RAM_SCENE_ID);
+    bool free = Tweaks_FieldIdle();
+    if (s_auto_here || map != s_auto_map) {
+        /* At once, as the party stands at the entrance. In an event: when it
+         * is over, which takes more than a frame's pause. */
+        s_auto_calm = s_auto_here ? 0 : free ? 1 : 20;
+        s_auto_here = false;
+        s_auto_map = map;
+    }
+    if (!s_auto_calm)
+        return;
+    if (!free) {
+        s_auto_calm = 20;
+        return;
+    }
+    if (--s_auto_calm == 0 && g_settings.qol_auto_save)
+        Tweaks_SaveGame(SAVE_AUTO);
 }
 
 int Tweaks_SaveFiles(void) { return g_settings.qol_seven_files ? SAVE_FILES : 2; }
@@ -557,6 +597,10 @@ bool Tweaks_HaveMonitor(void) { return Tweaks_PartyHasItem(0x07); }   /* the Mon
  * menu, or later additions) without opening its chest. */
 bool Tweaks_HavePart(uint8_t chest)
 {
+    if (Rando_People() && !Rando_PersonFound(1))
+        return false;   /* they are Wren's */
+    if (Rando_KeyItems())
+        return Rando_HasKeyItem(chest == 0x2E ? 0xA90 : chest == 0x3A ? 0xAA0 : chest == 0x42 ? 0xAB0 : 0);
     if (ram_u8(RAM_TREASURE_CHEST_FLAGS + chest))
         return true;
     switch (chest) {
@@ -619,6 +663,10 @@ int Tweaks_GiveItem(int i, char *who, int n)
 {
     if (i < 0 || i >= ITEM_COUNT)
         return -1;
+    if (Rando_TakeKey((uint16_t)(i << 4))) {
+        Tweaks_MemberName(0, who, n);
+        return 0;
+    }
     int member = FindInventoryRoom();
     if (member < 0)
         return -1;
@@ -629,7 +677,11 @@ int Tweaks_GiveItem(int i, char *who, int n)
 
 bool Tweaks_GiveItemTo(int i, int member)
 {
-    if (i < 0 || i >= ITEM_COUNT || member < 0 || member >= Tweaks_PartySize() || Tweaks_BagFull(member))
+    if (i < 0 || i >= ITEM_COUNT || member < 0 || member >= Tweaks_PartySize())
+        return false;
+    if (Rando_TakeKey((uint16_t)(i << 4)))
+        return true;
+    if (Tweaks_BagFull(member))
         return false;
     AddItemTo(member, (uint16_t)(i << 4));
     return true;
@@ -662,14 +714,74 @@ static const char *wear_place(uint8_t place)
     }
 }
 
-void Tweaks_ItemInfo(uint16_t item, char *l1, char *l2, int n)
+/* What using a piece of equipment in battle does: it casts the technique
+ * in its data at the strength given there. */
+static void battle_use(uint8_t tech, int power, char *l, size_t n)
 {
+    switch (tech) {
+    case 0x00: snprintf(l, n, "Damages one enemy."); break;
+    case 0x02: snprintf(l, n, "Damages the front or back row."); break;
+    case 0x04: snprintf(l, n, "Damages every enemy."); break;
+    case 0x06: snprintf(l, n, "Damages the left or right side."); break;
+    case TECH_RES_ID:   snprintf(l, n, "Heals %d HP of one member.", power * 5); break;
+    case TECH_GIRES_ID: snprintf(l, n, "Heals %d HP of every member.", power * 2); break;
+    case TECH_REVER_ID: snprintf(l, n, "May bring a fallen member back."); break;
+    case TECH_ANTI_ID:  snprintf(l, n, "May cure one member's poison."); break;
+    case 0x10: snprintf(l, n, "One member's Spd up %d this battle.", power); break;
+    case 0x12: snprintf(l, n, "Makes it easier to escape."); break;
+    case 0x14: snprintf(l, n, "May stop one enemy's techniques."); break;
+    case 0x16: snprintf(l, n, "May put one enemy to sleep."); break;
+    case 0x18: snprintf(l, n, "One member's Dmg up %d this battle.", power); break;
+    case 0x1A: snprintf(l, n, "May destroy one android enemy."); break;
+    case 0x1C: snprintf(l, n, "Heals the others fully; user dies."); break;
+    case 0x1E: snprintf(l, n, "One member's Def up %d this battle.", power); break;
+    default: break;
+    }
+}
+
+/* Weapons that strike several enemies at once (target code, +7). */
+static const char *weapon_spread(uint8_t code)
+{
+    switch (code) {
+    case 0x0C: return "Hits the whole front or back row.";
+    case 0x0E: return "Hits the whole left or right side.";
+    case 0x10: return "Hits every enemy at once.";
+    default:   return NULL;
+    }
+}
+
+/* A technique in the menu: what it does at the member's level in it, its
+ * cost, and where it works. */
+static void tech_info(int slot, uint8_t tech, char out[ITEM_INFO_LINES][ITEM_INFO_LEN])
+{
+    uint32_t t = RAM_CHAR_TECHS + (uint32_t)slot * 0x20 + tech;
+    int power = ram_u8(t) + ram_u8(t + 1) - 1;
+    battle_use(tech, power, out[0], ITEM_INFO_LEN);
+    unsigned cost = bus_read8(ADDR_TechniqueData + tech * 8u + 0xA);
+    if (tech <= 0x06) {   /* as BattleTechEffect: up to half as much again, less if resisted */
+        static const uint8_t k_times[] = { 5, 3, 2, 3 };
+        int least = power * k_times[tech / 2];
+        snprintf(out[1], ITEM_INFO_LEN, "%d to %d damage. Costs %u TP.", least, least + (least * 0x7F >> 8), cost);
+    } else {
+        snprintf(out[1], ITEM_INFO_LEN, "Costs %u TP.", cost);
+    }
+    snprintf(out[2], ITEM_INFO_LEN, tech >= TECH_RES_ID && tech <= TECH_ANTI_ID ?
+             "Usable in battle and in the field." : "Usable in battle only.");
+}
+
+void Tweaks_ItemInfo(uint16_t item, char out[ITEM_INFO_LINES][ITEM_INFO_LEN])
+{
+    if ((item & HOVER_IS_TECH) == HOVER_IS_TECH) {
+        tech_info(item >> 8 & 0xF, (uint8_t)item, out);
+        return;
+    }
+    char *l1 = out[0], *l2 = out[1], *l3 = out[2], *l4 = out[3];
+    const int n = ITEM_INFO_LEN;
     uint32_t d = ADDR_InventoryData + (item & 0xFF0);
     uint8_t dmg = bus_read8(d + 8), def = bus_read8(d + 9), spd = bus_read8(d + 0xA);
     uint8_t tech = bus_read8(d + 0xB), power = bus_read8(d + 0xC), users = bus_read8(d + 0xD);
-    /* (equipment's +$B/+$C are left out: their meaning isn't known) */
     const char *place = wear_place(bus_read8(d + 0xE));
-    l1[0] = l2[0] = 0;
+    l1[0] = l2[0] = l3[0] = l4[0] = 0;
     if (place) {
         int k = snprintf(l1, (size_t)n, "%s.", place);
         if (dmg && k < n) k += snprintf(l1 + k, (size_t)(n - k), " Dmg %d", dmg);
@@ -691,13 +803,25 @@ void Tweaks_ItemInfo(uint16_t item, char *l1, char *l2, int n)
             snprintf(l2, (size_t)n, "No one in the party can equip it.");
         else if (can == Tweaks_PartySize() && can > 1)
             snprintf(l2, (size_t)n, "Equip: the whole party");
+        /* Then, on the lines left: several targets, and its use in battle. */
+        const char *spread = dmg ? weapon_spread(bus_read8(d + 7)) : NULL;
+        char *l = l3;
+        if (spread) {
+            snprintf(l, (size_t)n, "%s", spread);
+            l = l4;
+        }
+        if (power && tech / 2 < (int)COUNT(k_tech_names)) {
+            snprintf(l, (size_t)n, "Usable in battle only: casts %s.", k_tech_names[tech / 2]);
+            if (l == l3)
+                battle_use(tech, power, l4, (size_t)n);
+        }
         return;
     }
     if (tech & 0x80) {
         switch ((uint8_t)-tech) {
-        case 0x04: snprintf(l1, (size_t)n, "Leaves a dungeon at once,"); snprintf(l2, (size_t)n, "back to its entrance. Used up."); return;
-        case 0x14: snprintf(l1, (size_t)n, "Opens the way on between"); snprintf(l2, (size_t)n, "the palaces of Laya."); return;
-        case 0x18: snprintf(l1, (size_t)n, "Shows the world map and where"); snprintf(l2, (size_t)n, "the party is. Minimap needs it."); return;
+        case 0x04: snprintf(l1, (size_t)n, "Leaves a dungeon at once,"); snprintf(l2, (size_t)n, "back to its entrance. Used up."); snprintf(l3, (size_t)n, "Usable in the field only."); return;
+        case 0x14: snprintf(l1, (size_t)n, "Opens the way on between"); snprintf(l2, (size_t)n, "the palaces of Laya."); snprintf(l3, (size_t)n, "Usable in the field only."); return;
+        case 0x18: snprintf(l1, (size_t)n, "Shows the world map and where"); snprintf(l2, (size_t)n, "the party is. Minimap needs it."); snprintf(l3, (size_t)n, "Usable in the field only, outdoors."); return;
         default:   snprintf(l1, (size_t)n, "One of Wren's parts: lets him"); snprintf(l2, (size_t)n, "change form at the right spots."); return;
         }
     }
@@ -712,7 +836,8 @@ void Tweaks_ItemInfo(uint16_t item, char *l1, char *l2, int n)
                 snprintf(l1, (size_t)n, "Casts %s.", k_tech_names[tech / 2]);
             break;
         }
-        snprintf(l2, (size_t)n, "Used up when used.");
+        snprintf(l2, (size_t)n, "Usable in battle and in the field.");
+        snprintf(l3, (size_t)n, "Used up when used.");
         return;
     }
     snprintf(l1, (size_t)n, "A treasure kept for the story.");
@@ -1134,6 +1259,7 @@ void Tweaks_OpenShop(int s)
         uint8_t item = bus_read8(list + k);
         ram_w16(RAM_SHOP_ITEMS + k * 2, item == 0xFF ? 0xFFFF : (uint16_t)(item << 4));
     }
+    Rando_StockShop(shop & 0xFF, RAM_SHOP_ITEMS);
     ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, 4);
 }
 
@@ -1240,10 +1366,21 @@ static uint16_t saved_wv(int file, int wv)
 
 void Tweaks_SlotName(int file, char *out, int n)
 {
+    if (file == SAVE_AUTO) {
+        int len = snprintf(out, (size_t)n, "Auto: ");
+        out += len;
+        n -= len;
+    }
     if (!Tweaks_SlotValid(file)) {
         snprintf(out, (size_t)n, "Empty");
         return;
     }
+    Tweaks_DescribeSave(file, out, n);
+}
+
+/* The same for a game known to be there, without checking it. */
+void Tweaks_DescribeSave(int file, char *out, int n)
+{
     /* The leader's name and level, as the game's file list shows them. */
     char name[9];
     int len = 0;

@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include "game.h"
 #include "tweaks.h"
+#include "rando.h"
 #include "rom_addresses.h"
 
 #define GSF2_RUN_SCRIPT      2
@@ -404,8 +405,10 @@ static void recruit(uint32_t obj, const Recruit *r)
         }
         if (ram_btst(RAM_GLOBAL_STATUS_FLAGS_3, GSF3_TALK) && Obj_CheckTalkedTo(obj)) {
             ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, GSF3_CONVERSATION);
-            if (r->joins)
-                ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
+            if (r->joins) {
+                Rando_StoryMembers(1);
+                Rando_Meet(r->portrait);
+            }
             if (r->talk_flag != NO_FLAG)
                 ram_w8(RAM_EVENT_FLAGS + r->talk_flag, 0xFF);
             ram_w16(obj + OBJ_ROUTINE, 8);
@@ -504,8 +507,9 @@ void Obj_IsleCaveLyle(uint32_t obj)
 {
     static const Recruit lyle = { 0x01E00A, 0x170, 0xD8, 0x268D8 - ADDR_GameScript, 3,
                                   EVENT_MEETING_LYLE, false, NO_FLAG, lyle_gives_sapphire };
-    if (ram_u16(obj + OBJ_ROUTINE) == 0 && ram_u16(RAM_GENERATION_INDEX) == 0
-        && ram_u8(RAM_EVENT_FLAGS + EVENT_MEETING_LYLE)) {
+    if (ram_u16(obj + OBJ_ROUTINE) == 0
+        && (Rando_NotHere(0)
+            || (ram_u16(RAM_GENERATION_INDEX) == 0 && ram_u8(RAM_EVENT_FLAGS + EVENT_MEETING_LYLE)))) {
         ram_w16(obj, 0);
         return;
     }
@@ -866,6 +870,7 @@ void Obj_AronDahliaWren(uint32_t obj)       { static const ThroneCompanion t = {
 
 static void thea_after(uint32_t obj)
 {
+    Rando_Joined("Thea's", false);
     ram_w8(RAM_TREASURE_CHEST_FLAGS + CHEST_THEA, 0xFF);
     ram_w16(obj, 0);
 }
@@ -875,7 +880,7 @@ void Obj_LensolThea(uint32_t obj)
     static const Recruit thea = { 0x01E00A, 0x628, 0x1A0, 0x028B4C - ADDR_GameScript, 3,
                                   EVENT_THEA_JOINED, true, NO_FLAG, thea_after };
     if (ram_u16(obj + OBJ_ROUTINE) == 0 &&
-        (ram_u16(RAM_GENERATION_INDEX) >= 3 || ram_u8(RAM_EVENT_FLAGS + EVENT_THEA_JOINED))) {
+        (ram_u16(RAM_GENERATION_INDEX) >= 3 || Rando_NotHere(1) || ram_u8(RAM_EVENT_FLAGS + EVENT_THEA_JOINED))) {
         ram_w16(obj, 0);
         return;
     }
@@ -886,7 +891,7 @@ void Obj_LandenDungnSari(uint32_t obj)
 {
     switch (ram_u16(obj + OBJ_ROUTINE)) {
     case 0x00:
-        if (ram_u16(RAM_GENERATION_INDEX) >= 3 || ram_u8(RAM_EVENT_FLAGS + EVENT_SARI_JOINED)) {
+        if (ram_u16(RAM_GENERATION_INDEX) >= 3 || Rando_NotHere(1) || ram_u8(RAM_EVENT_FLAGS + EVENT_SARI_JOINED)) {
             ram_w16(obj, 0);
             return;
         }
@@ -924,8 +929,10 @@ void Obj_LandenDungnSari(uint32_t obj)
     case 0x08:   /* beaten, she joins */
         if (ram_btst(0xFFFFD00Au, 0))
             break;
+        Rando_BossBeaten(RANDO_SARI);
         ram_bset(RAM_GLOBAL_STATUS_FLAGS_3, GSF3_CONVERSATION);
-        ram_w16(RAM_PARTY_MEMBERS_NUM, (uint16_t)(ram_u16(RAM_PARTY_MEMBERS_NUM) + 1));
+        Rando_StoryMembers(1);
+        Rando_Meet(4);
         ram_w8(RAM_EVENT_FLAGS + EVENT_SARI_JOINED, 0xFF);
         ram_w8(0xFFFFD122u, 0);
         ram_w8(0xFFFFD123u, ram_u8(obj + 0x37));
